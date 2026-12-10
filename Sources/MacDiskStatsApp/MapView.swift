@@ -12,6 +12,9 @@ import DiskCore
     private let imageLayer = CALayer()
     private let previewLayer = CALayer()
     private var previewBoxes: [(CGRect, Int32)] = []
+    private var columnsActive = false
+    private var finalPending = false
+    private var fadePending = false
     var hasPreview: Bool { !previewBoxes.isEmpty }
     private let frameLayer = CAShapeLayer()
     private var area: NSTrackingArea?
@@ -51,12 +54,141 @@ import DiskCore
                                   bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if finalPending {
+            finalPending = false
+            if fadePending {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = Tokens.columnFadeDuration
+                imageLayer.add(fade, forKey: "crossfade")
+            }
+            columnsActive = false
+        }
         imageLayer.contents = image
-        previewLayer.sublayers = nil
-        previewBoxes = []
+        if !columnsActive { previewLayer.sublayers = nil; previewBoxes = [] }
         imageLayer.contentsScale = window?.backingScaleFactor ?? 1
+        CATransaction.commit()
     }
-    func clearPreview() { previewLayer.sublayers = nil; previewBoxes = [] }
+    /// Arms a one-time fade (skipped under Reduce Motion) to the final map; the next `show` removes the column layers.
+    func crossfadeToFinal() {
+        finalPending = true
+        fadePending = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+    func clearPreview() { previewLayer.sublayers = nil; previewBoxes = []; columnsActive = false }
+    /// Calm scanning view: one column per finished folder (its own treemap image), a small column for the
+    /// rest of the finished folders, and a striped "still to read" block with two centred lines.
+    func showColumns(_ layout: ScanColumnLayout, images: [Int32: CGImage], names: [Int32: String], sizes: [Int32: String],
+                     stripeTitle: String, stripeDetail: String, smallLabel: String?) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let scale = window?.backingScaleFactor ?? 1
+        let height = bounds.height
+        func title(_ id: Int32) -> String? {
+            guard let name = names[id] else { return nil }
+            guard let size = sizes[id] else { return name }
+            return name + Tokens.statusSeparator + size
+        }
+        var layers: [CALayer] = []
+        var boxes: [(CGRect, Int32)] = []
+        func addColumn(_ column: ScanColumn, label: String?) {
+            guard let id = column.ids.first, column.width > 1 else { return }
+            let full = CGRect(x: CGFloat(column.x), y: 0, width: CGFloat(column.width), height: height)
+            // A 1 pt gap between neighbouring columns: each frame is inset by half a point per side.
+            layers.append(columnLayer(frame: full.insetBy(dx: 0.5, dy: 0), image: images[id], label: label, scale: scale))
+            boxes.append((full, id))
+        }
+        for column in layout.columns { addColumn(column, label: column.ids.first.flatMap(title)) }
+        if let small = layout.small { addColumn(small, label: smallLabel) }
+        if layout.stripe.width > 0 {
+            let frame = CGRect(x: CGFloat(layout.stripe.x), y: 0, width: CGFloat(layout.stripe.width), height: height)
+            layers.append(stripeLayer(frame: frame, title: stripeTitle, detail: stripeDetail, scale: scale))
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        imageLayer.contentsScale = scale
+        previewLayer.sublayers = layers
+        previewBoxes = boxes
+        columnsActive = true
+        CATransaction.commit()
+    }
+    private func columnLayer(frame: CGRect, image: CGImage?, label: String?, scale: CGFloat) -> CALayer {
+        let block = CALayer()
+        block.frame = frame
+        block.masksToBounds = true
+        block.backgroundColor = Tokens.liveFolder(dark).cgColor
+        block.contents = image
+        block.contentsGravity = .resize
+        block.contentsScale = scale
+        if let label, !label.isEmpty {
+            let text = textLayer(label, font: Tokens.columnLabelFont, color: .white, scale: scale)
+            text.shadowColor = NSColor.black.cgColor
+            text.shadowOpacity = 0.55
+            text.shadowRadius = 2
+            text.shadowOffset = CGSize(width: 0, height: -1)
+            let inset = Tokens.columnLabelInset, line = Tokens.columnLabelHeight
+            if frame.width >= Tokens.columnLabelMinWidth {
+                text.frame = CGRect(x: inset, y: frame.height - inset - line, width: frame.width - 2 * inset, height: line)
+            } else {
+                // Narrow column: rotated 90 degrees, reading upward along the bottom-left.
+                let length = frame.height - 2 * inset
+                text.bounds = CGRect(x: 0, y: 0, width: max(0, length), height: line)
+                text.position = CGPoint(x: inset + line / 2, y: inset + length / 2)
+                text.transform = CATransform3DMakeRotation(.pi / 2, 0, 0, 1)
+            }
+            block.addSublayer(text)
+        }
+        return block
+    }
+    private func stripeLayer(frame: CGRect, title: String, detail: String, scale: CGFloat) -> CALayer {
+        let block = CALayer()
+        block.frame = frame
+        block.masksToBounds = true
+        block.contents = stripeImage(size: frame.size, scale: scale)
+        block.contentsScale = scale
+        guard frame.width >= Tokens.stripeMinTextWidth else { return block }
+        let mid = frame.height / 2
+        let titleLayer = textLayer(title, font: Tokens.stripeTitleFont, color: Tokens.text(dark), scale: scale)
+        titleLayer.alignmentMode = .center
+        titleLayer.frame = CGRect(x: 0, y: mid + 2, width: frame.width, height: Tokens.stripeTitleHeight)
+        let detailLayer = textLayer(detail, font: Tokens.stripeDetailFont, color: Tokens.muted(dark), scale: scale)
+        detailLayer.alignmentMode = .center
+        detailLayer.frame = CGRect(x: 0, y: mid - 2 - Tokens.stripeDetailHeight, width: frame.width, height: Tokens.stripeDetailHeight)
+        block.addSublayer(titleLayer)
+        block.addSublayer(detailLayer)
+        return block
+    }
+    private func textLayer(_ text: String, font: NSFont, color: NSColor, scale: CGFloat) -> CATextLayer {
+        let layer = CATextLayer()
+        layer.string = text
+        layer.font = font
+        layer.fontSize = font.pointSize
+        layer.foregroundColor = color.cgColor
+        layer.truncationMode = .end
+        layer.isWrapped = false
+        layer.contentsScale = scale
+        return layer
+    }
+    /// The 45-degree stripe pattern, drawn once into a bitmap that the stripe layer stretches to its size.
+    private func stripeImage(size: CGSize, scale: CGFloat) -> CGImage? {
+        let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(Tokens.liveStripeBase(dark).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setStrokeColor(Tokens.liveStripeLine(dark).cgColor)
+        context.setLineWidth(Tokens.liveStripeLineWidth * scale)
+        let step = Tokens.liveStripeSpacing * scale
+        let h = CGFloat(height)
+        var c = -h
+        while c < CGFloat(width) {
+            context.move(to: CGPoint(x: c, y: 0))
+            context.addLine(to: CGPoint(x: c + h, y: h))
+            c += step
+        }
+        context.strokePath()
+        return context.makeImage()
+    }
     func showPreview(rows: [LiveNode], children: [Int32: [LiveNode]], extensions: [ExtensionTotal], mapTypes: [Int32: [ExtensionTotal]], remainder: Int64) {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let visible = Array(rows.filter { $0.bytes > 0 || $0.isDirectory }.prefix(Tokens.livePreviewLimit))
