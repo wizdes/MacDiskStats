@@ -1,6 +1,7 @@
 #!/bin/zsh
-# Checks a store build: Info.plist values, code signature, sandbox entitlements,
-# privacy manifest, icon, architectures, no debug-only strings, and a launch smoke test.
+# Checks a store build: Info.plist values, purpose strings, code signature, exact sandbox entitlements,
+# privacy manifest, icon, architecture (arm64 only), no extended attributes, no debug-only strings,
+# and a launch smoke test that stops only the process it started.
 #   scripts/check-store-build.sh APP
 # Prints PASS and FAIL lines, then a count. Exits 1 on any FAIL.
 set -euo pipefail
@@ -50,6 +51,13 @@ for key in DTSDKName DTPlatformVersion DTSDKBuild DTXcode DTXcodeBuild; do
   if [[ -n "$got" ]]; then pass "Info.plist $key is set ($got)"; else fail "Info.plist $key is missing or empty"; fi
 done
 
+# Purpose strings for the folders the app reads (App Review requires one per protected location).
+expect_value NSDesktopFolderUsageDescription 'FullDiskStats reads file names and sizes in your Desktop folder to show what uses space. It never changes or uploads them.'
+expect_value NSDocumentsFolderUsageDescription 'FullDiskStats reads file names and sizes in your Documents folder to show what uses space. It never changes or uploads them.'
+expect_value NSDownloadsFolderUsageDescription 'FullDiskStats reads file names and sizes in your Downloads folder to show what uses space. It never changes or uploads them.'
+expect_value NSRemovableVolumesUsageDescription 'FullDiskStats reads file names and sizes in your removable volumes to show what uses space. It never changes or uploads them.'
+expect_value NSNetworkVolumesUsageDescription 'FullDiskStats reads file names and sizes in your network volumes to show what uses space. It never changes or uploads them.'
+
 binary="$app/Contents/MacOS/FullDiskStats"
 if [[ ! -x "$binary" ]]; then
   fail "binary missing: $binary"
@@ -63,6 +71,11 @@ if codesign --verify --strict --deep "$app" 2>"$scratch/verify.txt"; then
 else
   fail "codesign --verify --strict --deep failed: $(cat "$scratch/verify.txt")"
 fi
+
+# Ad-hoc builds carry exactly the store keys. A real identity also adds the two application identifiers.
+sig_info="$(codesign -dv "$app" 2>&1 || true)"
+adhoc=0
+if [[ "$sig_info" == *'Signature=adhoc'* ]]; then adhoc=1; fi
 
 # Sandbox entitlements: the three store keys, no temporary exception.
 ent_file="$scratch/entitlements.plist"
@@ -83,6 +96,25 @@ then
 else
   fail 'entitlements are missing a store key'
 fi
+if python3 -I - "$ent_file" "$adhoc" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], 'rb') as f:
+    data = f.read()
+ent = plistlib.loads(data) if data.strip() else {}
+adhoc = sys.argv[2] == '1'
+want = {'com.apple.security.app-sandbox',
+        'com.apple.security.files.user-selected.read-only',
+        'com.apple.security.files.bookmarks.app-scope'}
+identity = set() if adhoc else {'com.apple.application-identifier', 'com.apple.developer.team-identifier'}
+extra = sorted(k for k in ent if k not in want | identity)
+sys.exit(1 if extra else 0)
+PY
+then
+  if (( adhoc )); then pass 'entitlements hold exactly the three store keys (ad-hoc)'
+  else pass 'entitlements hold only the store keys and the two identity keys (signed)'; fi
+else
+  fail 'entitlements hold keys outside the store set'
+fi
 if grep -q 'temporary-exception' "$ent_file"; then
   fail 'entitlements contain temporary-exception'
 else
@@ -94,6 +126,27 @@ manifest="$app/Contents/Resources/PrivacyInfo.xcprivacy"
 if [[ -f "$manifest" ]]; then
   pass 'PrivacyInfo.xcprivacy present'
   if plutil -lint "$manifest" >/dev/null; then pass 'PrivacyInfo.xcprivacy passes plutil -lint'; else fail 'PrivacyInfo.xcprivacy fails plutil -lint'; fi
+  # The manifest must match what the binary calls: no uptime API, so no SystemBootTime reason,
+  # and no date display, so no FileTimestamp DDA9.1 reason.
+  if grep -aqE 'systemUptime|mach_absolute_time' "$binary"; then uptime_used=1; else uptime_used=0; fi
+  if python3 -I - "$manifest" "$uptime_used" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], 'rb') as f:
+    man = plistlib.load(f)
+uptime = sys.argv[2] == '1'
+reasons = {}
+for entry in man.get('NSPrivacyAccessedAPITypes', []):
+    reasons[entry['NSPrivacyAccessedAPIType']] = set(entry.get('NSPrivacyAccessedAPITypeReasons', []))
+bad = []
+if 'DDA9.1' in reasons.get('NSPrivacyAccessedAPICategoryFileTimestamp', set()):
+    bad.append('FileTimestamp DDA9.1 declared but no date is shown')
+boot = 'NSPrivacyAccessedAPICategorySystemBootTime' in reasons
+if uptime and not boot: bad.append('SystemBootTime declared missing though the binary reads uptime')
+if boot and not uptime: bad.append('SystemBootTime declared but the binary does not read uptime')
+sys.exit(1 if bad else 0)
+PY
+  then pass 'privacy reasons match the binary (no unused FileTimestamp or SystemBootTime)'
+  else fail 'privacy reasons do not match the binary (unused FileTimestamp DDA9.1 or SystemBootTime)'; fi
 else
   fail 'PrivacyInfo.xcprivacy missing from Contents/Resources'
 fi
@@ -107,10 +160,15 @@ else
   fail "AppIcon.icns missing or unreadable: $(cat "$scratch/iconutil.txt" 2>/dev/null || true)"
 fi
 
-# Architectures, printed for the record.
+# Architectures: the store app is arm64 only, to match LSMinimumSystemVersion and the pkg requirements.
 archs="$(lipo -archs "$binary" 2>&1 || true)"
 printf 'INFO: binary architectures: %s\n' "$archs"
-if [[ -n "$archs" ]]; then pass 'lipo -archs read the binary'; else fail 'lipo -archs printed nothing'; fi
+if [[ "$archs" == arm64 ]]; then pass 'binary is arm64 only'; else fail "binary architectures are '${archs:-none}', want exactly arm64"; fi
+
+# Extended attributes such as quarantine must not ship inside the bundle. com.apple.provenance is added by
+# macOS to every file a sandboxed process writes, and xattr -d cannot remove it, so it is not counted.
+xattrs="$(xattr -lr "$app" 2>&1 | grep -v ': com.apple.provenance:' || true)"
+if [[ -z "$xattrs" ]]; then pass 'bundle has no extended attributes except system provenance'; else fail "bundle has extended attributes: $(printf '%s' "$xattrs" | head -3)"; fi
 
 # Debug-only strings must not ship.
 if grep -aqF -e '--e2e' -e 'DebugSnapshot' "$binary"; then
@@ -119,14 +177,20 @@ else
   pass 'binary has no --e2e or DebugSnapshot strings'
 fi
 
-# Launch smoke test: start it in the background, wait up to 5 s for its process, then quit that PID.
+# Launch smoke test: start it in the background, wait up to 5 s for a new process of this binary,
+# then quit only that PID. Processes that were already running are never touched.
+binary_pids() {
+  ps -axo pid=,args= | awk -v b="$binary" '{ p=$1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if (index($0, b) == 1) print p }'
+}
+before_pids="$(binary_pids)"
 open -n -g "$app" --args
 pid=""
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.5
-  while read -r p args; do
-    if [[ "$args" == "$binary"* ]]; then pid="$p"; break; fi
-  done < <(ps -axo pid=,args=)
+  for p in "${(@f)$(binary_pids)}"; do
+    [[ -n "$p" ]] || continue
+    if [[ $'\n'"$before_pids"$'\n' != *$'\n'"$p"$'\n'* ]]; then pid="$p"; break; fi
+  done
   [[ -n "$pid" ]] && break
 done
 if [[ -n "$pid" ]]; then

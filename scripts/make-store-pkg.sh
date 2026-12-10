@@ -21,7 +21,9 @@ if [[ "$identities" != *"$id"* ]]; then
   echo "the \"Mac Installer Distribution\" certificate '$id' is not listed by security find-identity -v. Install it, then retry." >&2
   exit 2
 fi
-productbuild --component "$app" /Applications --sign "$id" "$out"
+# The product requirements keep the arm64-only, macOS 15 app off other Macs (ITMS-90869).
+requirements="$(cd "$(dirname "$0")/.." && pwd)/Resources/store-requirements.plist"
+productbuild --product "$requirements" --component "$app" /Applications --sign "$id" "$out"
 echo "PASS: built $out"
 echo 'Not uploaded. To upload later, run:'
 echo "xcrun altool --upload-package $out --type macos --apiKey <KEY_ID> --apiIssuer <ISSUER_ID>"
