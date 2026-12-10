@@ -16,3 +16,4 @@ Main.swift changes (refreshLive ~638, showLiveMap ~731, publishTree ~556, startS
 7. Keep every e2e hook and existing behavior the tests depend on; do not change, skip or loosen any test. If an existing e2e test asserted the old preview columns, tell me in your report which one and why it fails instead of editing it.
 Neighbours: none running on these files. Do not touch DiskCore or MapView.swift (call their APIs only); if an API is missing or wrong, report it.
 Commit before you stop.
+- U12 rest: publishTree (~Main.swift:635) still sets the whole-header Frees tooltip with old text; remove it there (the column headerToolTip is already set).
