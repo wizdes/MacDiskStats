@@ -540,5 +540,20 @@ private final class SnapshotCount: @unchecked Sendable {
         let phase2Cancelled = await phase2Task.value
         verify("cancellation during active phase two", cancelBox.didSeeProgress() && phase2Cancelled)
     } catch { verify("finalization and phase two setup: \(error)", false) }
+    verify("access: exact match is covered", AccessPaths.covers(granted: "/Users/a", path: "/Users/a"))
+    verify("access: root grant covers everything", AccessPaths.covers(granted: "/", path: "/Users/a/x"))
+    verify("access: root grant covers root", AccessPaths.covers(granted: "/", path: "/"))
+    verify("access: child is covered", AccessPaths.covers(granted: "/Users/a", path: "/Users/a/x/y"))
+    verify("access: sibling prefix is not covered", !AccessPaths.covers(granted: "/Users/a", path: "/Users/ab"))
+    verify("access: parent is not covered", !AccessPaths.covers(granted: "/Users/a/x", path: "/Users/a"))
+    verify("access: trailing slash on grant", AccessPaths.covers(granted: "/Users/a/", path: "/Users/a/x"))
+    verify("access: trailing slash on path", AccessPaths.covers(granted: "/Users/a", path: "/Users/a/"))
+    verify("access: trailing slash on exact match", AccessPaths.covers(granted: "/Users/a/", path: "/Users/a"))
+    verify("access: sibling prefix with trailing slash not covered", !AccessPaths.covers(granted: "/Users/a/", path: "/Users/ab/"))
+    verify("access: bestGrant picks longest covering grant", AccessPaths.bestGrant(for: "/Users/a/x", in: ["/", "/Users", "/Users/a"]) == "/Users/a")
+    verify("access: bestGrant ignores sibling prefix", AccessPaths.bestGrant(for: "/Users/ab", in: ["/Users/a", "/Users"]) == "/Users")
+    verify("access: bestGrant nil when nothing covers", AccessPaths.bestGrant(for: "/Volumes/x", in: ["/Users", "/Users/a"]) == nil)
+    verify("access: bestGrant nil for empty grants", AccessPaths.bestGrant(for: "/Users/a", in: []) == nil)
+    verify("access: bestGrant returns grant as given", AccessPaths.bestGrant(for: "/Users/a/x", in: ["/Users/a/"]) == "/Users/a/")
     return (tests, failures)
 }
