@@ -252,7 +252,13 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         guard startSheet == nil, window.attachedSheet == nil else { return }
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey], options: [.skipHiddenVolumes]) ?? []
         let volumes = urls.sorted { a, b in a.path == "/" ? true : (b.path == "/" ? false : a.path < b.path) }
-        let sheetSize = NSSize(width: Tokens.sheetSize.width, height: Tokens.sheetHeight(rows: volumes.count))
+        // Saved App Store grants that are not volume roots, listed after the volumes (empty outside STORE).
+        let volumePathSet = Set(volumes.map(\.path))
+        let grantFolders = FolderAccess.shared.grantedPaths
+            .filter { !volumePathSet.contains($0) && FileManager.default.fileExists(atPath: $0) }
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let entries = volumes + grantFolders
+        let sheetSize = NSSize(width: Tokens.sheetSize.width, height: Tokens.sheetHeight(rows: entries.count))
         let sheet = NSWindow(contentRect: NSRect(origin: .zero, size: sheetSize), styleMask: [.titled], backing: .buffered, defer: false)
         sheet.title = ""
         sheet.appearance = window.appearance
@@ -263,13 +269,14 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         title.frame = NSRect(x: Tokens.sheetPadding, y: sheetSize.height - Tokens.sheetTitleTop, width: 400, height: 30); host.addSubview(title)
         let note = label("\(AppInfo.name) reads names and sizes only. It never changes your files.", font: Tokens.statusFont, color: Tokens.muted(dark))
         note.frame = NSRect(x: Tokens.sheetPadding, y: sheetSize.height - Tokens.sheetNoteTop, width: 410, height: 19); host.addSubview(note)
-        let listHeight = CGFloat(max(1, min(volumes.count, Tokens.sheetVisibleRows))) * Tokens.sheetRowHeight
+        let listHeight = CGFloat(max(1, min(entries.count, Tokens.sheetVisibleRows))) * Tokens.sheetRowHeight
         let list = NSScrollView(frame: NSRect(x: Tokens.sheetPadding, y: 69, width: sheetSize.width - 2 * Tokens.sheetPadding, height: listHeight))
-        list.hasVerticalScroller = volumes.count > Tokens.sheetVisibleRows; list.autohidesScrollers = true; list.drawsBackground = false
-        volumePaths = volumes.map(\.path); selectedVolume = 0
-        let document = NSView(frame: NSRect(x: 0, y: 0, width: list.bounds.width, height: max(listHeight, CGFloat(volumes.count) * Tokens.sheetRowHeight)))
-        for (index, url) in volumes.enumerated() {
-            let values = try? url.resourceValues(forKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
+        list.hasVerticalScroller = entries.count > Tokens.sheetVisibleRows; list.autohidesScrollers = true; list.drawsBackground = false
+        volumePaths = entries.map(\.path); selectedVolume = 0
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: list.bounds.width, height: max(listHeight, CGFloat(entries.count) * Tokens.sheetRowHeight)))
+        for (index, url) in entries.enumerated() {
+            let isGrant = index >= volumes.count
+            let values = isGrant ? nil : try? url.resourceValues(forKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
             let name = values?.volumeName ?? url.lastPathComponent
             let total = max(0, Int64(values?.volumeTotalCapacity ?? 0))
             let used = max(0, total - Int64(values?.volumeAvailableCapacity ?? 0))
@@ -277,12 +284,20 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             row.identifier = NSUserInterfaceItemIdentifier(url.path); row.tag = index
             row.isBordered = false; row.frame = NSRect(x: 0, y: document.bounds.height - CGFloat(index + 1) * Tokens.sheetRowHeight, width: document.bounds.width, height: Tokens.sheetRowHeight)
             row.wantsLayer = true
-            row.setAccessibilityLabel("\(name), \(format(used)) used of \(format(total)) total")
+            row.setAccessibilityLabel(isGrant ? "\(name), folder \(url.path)" : "\(name), \(format(used)) used of \(format(total)) total")
             row.setAccessibilityRole(.button)
             let icon = NSImageView(frame: NSRect(x: 8, y: 8, width: Tokens.sheetIconSize, height: Tokens.sheetIconSize))
             icon.image = volumeIcon(for: url.path, scale: sheet.backingScaleFactor); row.addSubview(icon)
             let nameLabel = label(name, font: Tokens.bodyFont, color: Tokens.text(dark))
             nameLabel.frame = NSRect(x: 46, y: 4, width: Tokens.sheetNameWidth, height: 17); row.addSubview(nameLabel)
+            if isGrant {
+                // Folder grants show their path where volumes show capacity; no usage bar.
+                let pathLabel = label(url.path, font: Tokens.statusFont, color: Tokens.muted(dark))
+                pathLabel.alignment = .right; pathLabel.lineBreakMode = .byTruncatingHead
+                pathLabel.frame = NSRect(x: 230, y: 4, width: 168, height: 17); row.addSubview(pathLabel)
+                document.addSubview(row)
+                continue
+            }
             let sizeLabel = label(total > 0 ? "\(format(used)) of \(format(total))" : "Size unavailable", font: Tokens.statusFont, color: Tokens.muted(dark))
             sizeLabel.alignment = .right; sizeLabel.frame = NSRect(x: 230, y: 4, width: 168, height: 17); row.addSubview(sizeLabel)
             let bar = NSView(frame: NSRect(x: 46, y: 34, width: Tokens.sheetBarWidth, height: Tokens.sheetBarHeight))
@@ -302,7 +317,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         startSheet = sheet; updateVolumeSelection()
         window.beginSheet(sheet)
         sheet.defaultButtonCell = scan.cell as? NSButtonCell
-        sheet.makeFirstResponder(volumes.isEmpty ? choose : document.subviews.first)
+        sheet.makeFirstResponder(entries.isEmpty ? choose : document.subviews.first)
         #if DEBUG
         if let snapshotStartPath {
             self.snapshotStartPath = nil
