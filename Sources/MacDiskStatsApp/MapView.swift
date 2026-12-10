@@ -29,6 +29,8 @@ import DiskCore
         layer?.addSublayer(frameLayer)
         layer?.backgroundColor = Tokens.mapBackground(false).cgColor
         imageLayer.contentsGravity = .resize
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("Disk map")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
     override var isFlipped: Bool { true }

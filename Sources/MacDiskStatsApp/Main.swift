@@ -148,7 +148,13 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             if event.keyCode == 53, self?.isScanning == true, self?.window.attachedSheet == nil { self?.cancelScan(); return nil }
             if event.modifierFlags.contains(.command) && event.keyCode == 126 { self?.zoomOut(); return nil }
             if event.modifierFlags.contains(.command) && event.keyCode == 36 { self?.zoomIn(); return nil }
-            if event.keyCode == 49 && !event.modifierFlags.contains(.command) && self?.selectedNode != nil { self?.quickLook(); return nil }
+            if event.keyCode == 49, !event.modifierFlags.contains(.command), let self {
+                // Space toggles Quick Look, but only from the main window with no sheet and no text or button focus.
+                if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { QLPreviewPanel.shared().orderOut(nil); return nil }
+                let focus = self.window.firstResponder
+                let typing = focus is NSText || focus is NSButton
+                if self.window.isKeyWindow, self.window.attachedSheet == nil, !typing, self.selectedNode != nil { self.quickLook(); return nil }
+            }
             return event
         }
         let appearanceView = AppearanceView(frame: NSRect(origin: .zero, size: Tokens.windowSize))
@@ -156,7 +162,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         content = appearanceView
         window = NSWindow(contentRect: NSRect(origin: .zero, size: Tokens.windowSize), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = AppInfo.name
-        window.minSize = NSSize(width: Tokens.minWindowWidth, height: Tokens.minTopHeight + Tokens.minMapHeight + Tokens.statusHeight)
+        window.minSize = NSSize(width: Tokens.minWindowWidth, height: Tokens.minTopHeight + Tokens.minMapHeight + Tokens.statusHeight + Tokens.bannerHeight)
+        window.isReleasedWhenClosed = false
         window.center()
         window.delegate = self
         window.contentView = content
@@ -194,7 +201,15 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             #endif
         }
     }
+    // Closing the main window quits the app: Top 100 closes with it, so no hidden window is left behind.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { window.makeKeyAndOrderFront(nil) }
+        return true
+    }
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === window, topWindow?.isVisible == true { topWindow?.close() }
+    }
     func applicationWillTerminate(_ notification: Notification) { FolderAccess.shared.endAll() }
     func windowDidResize(_ notification: Notification) { layoutStatusLine(); scheduleMapRender() }
     func windowDidChangeBackingProperties(_ notification: Notification) { scheduleMapRender() }
@@ -226,6 +241,13 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private func buildMenu() {
         let bar = NSMenu()
         let app = NSMenuItem(); let appMenu = NSMenu(title: AppInfo.name)
+        appMenu.addItem(withTitle: "About \(AppInfo.name)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide \(AppInfo.name)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit \(AppInfo.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         app.submenu = appMenu; bar.addItem(app)
         let file = NSMenuItem(); let fileMenu = NSMenu(title: "File")
@@ -236,15 +258,29 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         fileMenu.addItem(withTitle: "Cancel Scan", action: #selector(cancelScan), keyEquivalent: ".").target = self
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Reveal in Finder", action: #selector(reveal), keyEquivalent: "r").target = self
-        fileMenu.addItem(withTitle: "Copy Path", action: #selector(copyPath), keyEquivalent: "c").target = self
-        fileMenu.addItem(withTitle: "Quick Look", action: #selector(quickLook), keyEquivalent: " ").target = self
+        fileMenu.addItem(withTitle: "Copy Path", action: #selector(copyPath), keyEquivalent: "").target = self
+        let quickLookItem = fileMenu.addItem(withTitle: "Quick Look", action: #selector(quickLook), keyEquivalent: " ")
+        quickLookItem.target = self; quickLookItem.keyEquivalentModifierMask = []
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         file.submenu = fileMenu; bar.addItem(file)
+        let edit = NSMenuItem(); let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Copy", action: #selector(copyPath), keyEquivalent: "c").target = self
+        edit.submenu = editMenu; bar.addItem(edit)
         let view = NSMenuItem(); let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "\r").target = self
         viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut), keyEquivalent: "\u{F700}").target = self
         viewMenu.addItem(withTitle: "Zoom to Top", action: #selector(zoomTop), keyEquivalent: "") .target = self
         viewMenu.addItem(withTitle: "100 Largest Files", action: #selector(showLargest), keyEquivalent: "l").target = self
         view.submenu = viewMenu; bar.addItem(view)
+        let windowItem = NSMenuItem(); let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowItem.submenu = windowMenu; bar.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
+        // No Help menu: the app ships no help book, so there is nothing for it to open.
         NSApp.mainMenu = bar
     }
 
@@ -307,6 +343,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             document.addSubview(row)
         }
         list.documentView = document; host.addSubview(list); startView = document
+        // Row 0 is at the top of the document; start the scroll there, not at the bottom.
+        document.scroll(NSPoint(x: 0, y: max(0, document.bounds.height - listHeight)))
         let choose = NSButton(title: "Choose Folder…", target: self, action: #selector(chooseFolder))
         choose.bezelStyle = .rounded; choose.font = Tokens.bodyFont
         choose.frame = NSRect(x: Tokens.sheetPadding, y: 20, width: 135, height: Tokens.sheetButtonHeight); host.addSubview(choose)
@@ -329,6 +367,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         for row in startView?.subviews.compactMap({ $0 as? NSButton }) ?? [] {
             row.layer?.backgroundColor = row.tag == selectedVolume ? Tokens.sheetSelection(dark).cgColor : NSColor.clear.cgColor
             row.layer?.cornerRadius = 6
+            row.setAccessibilitySelected(row.tag == selectedVolume)
         }
     }
     private func moveVolumeSelection(_ delta: Int) {
@@ -354,6 +393,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         closeStartSheet(); startScan(path)
     }
     @objc private func chooseFolder() {
+        // Another sheet (such as an open folder picker) is already attached: a second one would queue behind it.
+        if let attached = window.attachedSheet, attached !== startSheet { return }
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
         if let sheet = startSheet { window.endSheet(sheet); sheet.orderOut(nil); startSheet = nil; startView = nil }
         panel.beginSheetModal(for: window) { [weak self] response in
@@ -420,7 +461,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             header.leadingInset = name == "Name" ? Tokens.treeHeaderIndent : 0
             header.trailingInset = name == "%" ? Tokens.percentCellInset : (name == "Name" ? 0 : Tokens.cellInset)
             c.headerCell = header
-            if name == "Frees" { outline.headerView?.toolTip = "At least this much space comes back if you delete this." }
+            if name == "Frees" { c.headerToolTip = "Space you would get back if you deleted this and emptied the Trash. Local snapshots can keep it longer." }
             outline.addTableColumn(c)
         }
         outline.outlineTableColumn = outline.tableColumns.first
@@ -1048,7 +1089,6 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             if selected != highlightedType { highlightedType = selected; renderMap(shadeOnly: true) }
         } else if table === topTable, table.selectedRow >= 0, table.selectedRow < topIDs.count {
             selectNode(topIDs[table.selectedRow], fromMap: true)
-            window.makeKeyAndOrderFront(nil)
         }
     }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -1064,7 +1104,6 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let cell = NSTableCellView(frame: NSRect(x: 0, y: 0, width: columnWidth, height: Tokens.rowHeight)); cell.identifier = id
         let label = NSTextField(labelWithString: "")
         label.font = right ? Tokens.numberFont : Tokens.bodyFont
-        label.textColor = Tokens.text(dark)
         label.alignment = right ? .right : .left
         label.lineBreakMode = .byTruncatingMiddle
         let hasImage = key == "Name" || key == "Type"
@@ -1280,6 +1319,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         settings.autoresizingMask = [.minXMargin]; row.addSubview(settings)
         let close = NSButton(title: "×", target: self, action: #selector(dismissBanner))
         close.bezelStyle = .circular
+        close.setAccessibilityLabel("Close")
         close.frame = NSRect(x: row.bounds.width - Tokens.bannerMargin - Tokens.bannerCloseWidth,
                              y: (Tokens.bannerHeight - Tokens.bannerControlHeight) / 2,
                              width: Tokens.bannerCloseWidth, height: Tokens.bannerControlHeight)
@@ -1295,7 +1335,11 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         summary?.textColor = Tokens.muted(dark)
         estimateNote?.textColor = Tokens.muted(dark)
         scanView?.wantsLayer = true; scanView?.layer?.backgroundColor = Tokens.background(dark).cgColor
-        outline?.reloadData(); types?.reloadData(); updateBanner(); renderMap()
+        outline?.reloadData(); types?.reloadData(); topTable?.reloadData(); updateBanner(); renderMap()
+        if let startSheet {
+            startSheet.contentView?.layer?.backgroundColor = Tokens.secondary(dark).cgColor
+            updateVolumeSelection()
+        }
     }
 
     @objc private func zoomIn() {
@@ -1353,10 +1397,17 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     @objc private func showLargest() {
         guard let tree else { return }
         topIDs = tree.topFiles(limit: 100)
+        // One Top 100 window, reused: a new ⌘L refreshes it instead of stacking another.
+        if let existing = topWindow, let table = topTable {
+            table.reloadData(); existing.makeKeyAndOrderFront(nil)
+            return
+        }
         let win = NSWindow(contentRect: NSRect(origin: .zero, size: NSSize(width: Tokens.startWidth, height: Tokens.windowSize.height * Tokens.topFraction)), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         win.title = "100 Largest Files"
+        win.isReleasedWhenClosed = false
         win.appearance = window.appearance
         win.minSize = Tokens.largestMinSize
+        win.center()
         let scroll = NSScrollView(frame: win.contentView!.bounds); scroll.autoresizingMask = [.width, .height]; scroll.hasVerticalScroller = true
         let table = NSTableView(frame: NSRect(origin: .zero, size: scroll.contentSize)); table.rowHeight = Tokens.rowHeight; table.dataSource = self; table.delegate = self
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
@@ -1373,6 +1424,22 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         topTable = table; scroll.documentView = table; win.contentView?.addSubview(scroll)
         table.reloadData()
         topWindow = win; win.makeKeyAndOrderFront(nil)
+    }
+
+    // Validation for menu and context items: an item is enabled only when its action can run now.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let hasSelection = selectedNode != nil && tree != nil
+        let canZoom = tree != nil || liveScan != nil
+        switch item.action {
+        case #selector(reveal), #selector(copyPath): return hasSelection
+        case #selector(quickLook): return hasSelection && window.attachedSheet == nil
+        case #selector(rescan): return rootPath != nil && !isScanning
+        case #selector(rescanFolder): return tree != nil && rootPath != nil && hasSelection
+        case #selector(cancelScan): return isScanning
+        case #selector(zoomIn), #selector(zoomOut), #selector(zoomTop): return canZoom
+        case #selector(showLargest): return tree != nil
+        default: return true
+        }
     }
 
     private func makeSnapshotIfNeeded() {
@@ -1473,6 +1540,16 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             picker?.cancel(nil)
             await Task.yield()
             showStart()
+            let fileMenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "File" })?.submenu
+            let quickLookMenuItem = fileMenu?.item(withTitle: "Quick Look")
+            check("bug: Quick Look menu item is plain Space", quickLookMenuItem?.keyEquivalent == " " && quickLookMenuItem?.keyEquivalentModifierMask.isEmpty == true)
+            check("bug: File menu has Close with Cmd-W", fileMenu?.item(withTitle: "Close")?.keyEquivalent == "w")
+            check("bug: main window is not released on close", !window.isReleasedWhenClosed)
+            let revealMenuItem = fileMenu?.item(withTitle: "Reveal in Finder")
+            check("bug: Reveal is disabled without a selection", revealMenuItem.map { !validateMenuItem($0) } == true)
+            let sheetList = startSheet?.contentView?.subviews.compactMap { $0 as? NSScrollView }.first
+            let firstRow = startView?.subviews.compactMap { $0 as? NSButton }.first { $0.tag == 0 }
+            check("bug: start sheet opens with row 0 visible", sheetList.map { list in firstRow != nil && firstRow!.frame.maxY <= list.contentView.bounds.maxY + 0.5 && firstRow!.frame.minY >= list.contentView.bounds.minY - 0.5 } == true)
             let sheetAtClose = startSheet
             window.close()
             check("bug: closing window with sheet open closes window", sheetAtClose != nil && !window.isVisible)
