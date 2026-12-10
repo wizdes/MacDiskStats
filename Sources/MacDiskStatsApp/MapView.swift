@@ -16,6 +16,7 @@ import DiskCore
     private var finalPending = false
     private var fadePending = false
     var hasPreview: Bool { !previewBoxes.isEmpty || columnsActive }
+    var showsColumns: Bool { columnsActive }
     private let frameLayer = CAShapeLayer()
     private var area: NSTrackingArea?
     var dark = false { didSet { layer?.backgroundColor = Tokens.mapBackground(dark).cgColor; updateFrame() } }
@@ -233,6 +234,7 @@ import DiskCore
         }
         previewLayer.sublayers = layers
         previewBoxes = boxes
+        columnsActive = false
         CATransaction.commit()
     }
     private func cushion(rect: CGRect, color: NSColor, sizing: Bool) -> CALayer {

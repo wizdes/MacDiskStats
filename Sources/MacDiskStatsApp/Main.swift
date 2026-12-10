@@ -923,7 +923,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let sizes = Dictionary(uniqueKeysWithValues: finished.map { ($0.id, format($0.bytes)) })
         let images = columnImages.mapValues(\.image)
         let key = "\(finished.count)|\(columnDenominator)|\(mapView.bounds.width)x\(mapView.bounds.height)|\(columnRevision)|\(stripeTexts.title)|\(stripeTexts.detail)|\(layout.columns.map { "\($0.ids.first ?? -1):\(Int($0.width))" }.joined(separator: ","))|\(layout.small?.bytes ?? -1)"
-        guard key != columnsKey else { return }
+        guard key != columnsKey || !mapView.showsColumns else { return }  // redraw after a zoomed-in preview replaced the columns
         columnsKey = key
         let smallLabel = layout.small.map { "Smaller folders · \(format($0.bytes))" }
         mapView.showColumns(layout, images: images, names: names, sizes: sizes, stripeTitle: stripeTexts.title, stripeDetail: stripeTexts.detail, smallLabel: smallLabel)
