@@ -48,3 +48,20 @@ Review-notes sentences from this lens are kept for M6.
 | U11 | VoiceOver: banner close "×", sheet rows no selected state, MapView no role/label | Main.swift:1281,287,330; MapView.swift | m5-windows-menus | partly a3abcd9 |
 | U12 | Frees tooltip on whole header (with X9) | Main.swift:423,635 | m5-windows-menus | partly a3abcd9 |
 | U13 | Cmd-O has no attachedSheet guard; minSize lets map fall under minMapHeight with banner | Main.swift:356,159 | m5-windows-menus | fixed a3abcd9 |
+
+## Lens: corner cases (Fable, 2026-12-09; fixtures in scratchpad/cc)
+| # | Finding | Where | Fix task | Status |
+|---|---|---|---|---|
+| C1 | BLOCKER one folder removed/locked/replaced between steps fails all of step 2 (cannotOpen root, EIO) | Scanner.swift:992-996,1028,1088 | m5-scanner-fixes | open |
+| C2 | BLOCKER 1200-deep folder chain overflows Treemap.layout recursion (SIGBUS) | Treemap.swift:128,181 | m5-scanner-fixes | open |
+| C3 | Frees 0 B on every row of non-APFS volumes (exFAT, HFS+, FAT) after step 2 | Scanner.swift step 2 | m5-scanner-fixes | open |
+| C4 | FAT: every file 0 bytes in step 1 (alloc 0, total > 0); blank map | Scanner.swift:694,422 | m5-scanner-fixes | open |
+| C5 | Paths past PATH_MAX: each folder re-walks from root (1200 deep 3.3 min) | Scanner.swift:619-620 | m5-scanner-fixes | open |
+| C6 | Hard-link/clone owner random per scan; folder sizes jump between rescans | Scanner.swift:426,430,908-910 | m5-scanner-fixes | open |
+| C7 | Symlink root (/tmp) refused, O_NOFOLLOW | Scanner.swift:543 | m5-scanner-fixes | open |
+| C8 | Zero-used volume refused as EIO (autofs home) | Scanner.swift:554 | m5-scanner-fixes | open |
+| C9 | Root ending in // fails step 2 | Scanner.swift:542,979 | m5-scanner-fixes | open |
+| C10 | Moved folder's old grant key never removed | FolderAccess.swift begin | m5-scanner-fixes | open |
+| C11 | Wrong limitation text after a file vanishes in step 2 | Scanner.swift:1124 | m5-scanner-fixes | open |
+| C12 | snapshot(childrenOf:) holds the lock 46-62 ms per 100k rows | Scanner.swift:95-99 | m5-scanner-fixes (if cheap) / follow-up | open |
+| C13 | Uncertain: cancel may mark half-read folders finished; lossy UTF-8 root path in folderRows; ScanColumns overflow when gaps exceed width | Scanner.swift:564,647,518; ScanColumns.swift:62-80 | m5-scanner-fixes | open |
