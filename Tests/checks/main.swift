@@ -170,6 +170,7 @@ do {
     check("bug: APFS container use exceeds root and Data volumes", abs(Scanner.volumeUsedBytes(root: "/") - expected) < 16_000_000)
 } catch { failures += 1; print("FAIL df setup: \(error)") }
 
+let scanOrder = await runScanOrderChecks(base: base); checks += scanOrder.tests; failures += scanOrder.failures
 let extended = await runExtendedChecks(base: base)
 checks += extended.tests
 failures += extended.failures
