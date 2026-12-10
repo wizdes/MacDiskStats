@@ -25,6 +25,15 @@ import DiskCore
     static let liveMinimumBoxSide: CGFloat = 3
     static let liveGradientStart = CGPoint(x: 0.38, y: 0.37)
     static let liveGradientEnd = CGPoint(x: 0.95, y: 1)
+    static let liveStripeLineWidth: CGFloat = 6
+    static let liveStripeSpacing: CGFloat = 14
+    static let columnLabelInset: CGFloat = 6
+    static let columnLabelHeight: CGFloat = 16
+    static let columnLabelMinWidth: CGFloat = 120
+    static let columnFadeDuration: CFTimeInterval = 0.25
+    static let stripeMinTextWidth: CGFloat = 140
+    static let stripeTitleHeight: CGFloat = 20
+    static let stripeDetailHeight: CGFloat = 16
     static let bannerHeight: CGFloat = 32
     static let bannerControlHeight: CGFloat = 23
     static let bannerTextHeight: CGFloat = 18
@@ -91,6 +100,9 @@ import DiskCore
     static let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
     static let headerFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
     static let statusFont = NSFont.systemFont(ofSize: 11.5)
+    static let columnLabelFont = NSFont.systemFont(ofSize: statusFont.pointSize, weight: .semibold)
+    static let stripeTitleFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    static let stripeDetailFont = NSFont.systemFont(ofSize: 13)
     static let startTitleFont = NSFont.systemFont(ofSize: 20, weight: .semibold)
     static let startDetailFont = NSFont.systemFont(ofSize: 13)
     static let unreadableFont = NSFont.systemFont(ofSize: 13, weight: .regular).withTraits(.italicFontMask)
@@ -99,6 +111,8 @@ import DiskCore
     static func secondary(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.16, alpha: 1) : NSColor(calibratedWhite: 0.97, alpha: 1) }
     static func mapBackground(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.11, alpha: 1) : NSColor(calibratedWhite: 0.95, alpha: 1) }
     static func liveFolder(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.32, alpha: 1) : NSColor(calibratedWhite: 0.88, alpha: 1) }
+    static func liveStripeBase(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.18, alpha: 1) : NSColor(calibratedRed: 228 / 255, green: 228 / 255, blue: 233 / 255, alpha: 1) }
+    static func liveStripeLine(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.22, alpha: 1) : NSColor(calibratedRed: 216 / 255, green: 216 / 255, blue: 222 / 255, alpha: 1) }
     static func text(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.91, alpha: 1) : NSColor(calibratedWhite: 0.12, alpha: 1) }
     static func muted(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.70, alpha: 1) : NSColor(calibratedWhite: 0.39, alpha: 1) }
     static func separator(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.28, alpha: 1) : NSColor(calibratedWhite: 0.88, alpha: 1) }
