@@ -1,3 +1,5 @@
+import Darwin
+
 public enum AccessPaths {
     /// Drops a trailing "/" except for the root path itself.
     static func standardized(_ path: String) -> String {
@@ -6,6 +8,16 @@ public enum AccessPaths {
             result.removeLast()
         }
         return result
+    }
+
+    /// The one form a path is stored and looked up under: symlinks resolved with realpath(3),
+    /// so /tmp/x and /private/tmp/x give the same key. Falls back to the standardized input
+    /// when the path does not exist. This is the only function here that touches the file system.
+    public static func canonical(_ path: String) -> String {
+        let input = standardized(path)
+        guard let resolved = realpath(input, nil) else { return input }
+        defer { free(resolved) }
+        return standardized(String(cString: resolved))
     }
 
     /// True when `path` is inside `granted`: the same path, the root grant, or a child of it.
