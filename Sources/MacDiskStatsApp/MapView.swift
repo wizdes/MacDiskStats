@@ -141,6 +141,7 @@ import DiskCore
         }
         return block
     }
+    private var stripeCache: (key: String, image: CGImage?)?
     private func stripeLayer(frame: CGRect, title: String, detail: String, scale: CGFloat) -> CALayer {
         let block = CALayer()
         block.frame = frame
@@ -170,8 +171,15 @@ import DiskCore
         layer.contentsScale = scale
         return layer
     }
-    /// The 45-degree stripe pattern, drawn once into a bitmap that the stripe layer stretches to its size.
+    /// The 45-degree stripe pattern, drawn once per size, scale and appearance; a tick only updates the text layers.
     private func stripeImage(size: CGSize, scale: CGFloat) -> CGImage? {
+        let key = "\(size.width)x\(size.height)@\(scale)|\(dark)"
+        if let stripeCache, stripeCache.key == key { return stripeCache.image }
+        let image = makeStripeImage(size: size, scale: scale)
+        stripeCache = (key: key, image: image)
+        return image
+    }
+    private func makeStripeImage(size: CGSize, scale: CGFloat) -> CGImage? {
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

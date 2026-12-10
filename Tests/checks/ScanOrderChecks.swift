@@ -48,6 +48,11 @@ private final class ScanOrderBox: @unchecked Sendable {
         verify("finished folders have no pending work", finished.allSatisfy { live.node($0.id)?.isSizing == false })
         verify("loose root file is not a top folder", !finished.contains { $0.name == "loose.bin" })
         verify("nothing reading after the scan", live.readingTopFolder() == nil)
+        verify("finished count is cheap and matches the list", live.finishedTopFolderCount == finished.count)
+        let frame = live.snapshot(childrenOf: [0])
+        verify("snapshot finished list matches finishedTopFolders", frame.finished.map { $0.id } == finished.map { $0.id } && frame.finished.map { $0.name } == finished.map { $0.name })
+        verify("snapshot names bin as the top type", frame.topTypeNames.first == "bin")
+        verify("snapshot type names are unique", Set(frame.topTypeNames).count == frame.topTypeNames.count && frame.topTypeNames.count <= 6)
 
         for folder in finished {
             guard let sub = live.folderTree(of: folder.id, typeOrder: ["bin"]),

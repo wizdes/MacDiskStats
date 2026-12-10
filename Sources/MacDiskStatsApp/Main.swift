@@ -64,8 +64,9 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     // Calm scan view (step 1): one column per finished top folder, images cached by folder id.
     private var pinnedTypes: [String] = []
     private var columnImages: [Int32: (width: Int, image: CGImage)] = [:]
-    private var columnTypeTotals: [Int32: [ExtensionTotal]] = [:]
     private var columnTask: Task<Void, Never>?
+    private var columnGeneration = 0
+    private var scanActivity: NSObjectProtocol?
     private var columnFailed = Set<Int32>()
     private var lastSortedFinishedCount = -1
     private var columnDenominator: Int64 = 0
@@ -559,6 +560,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         pathItemNodes.removeAll()
         pathBar?.isHidden = true; summary?.isHidden = true; estimateNote?.isHidden = true; status?.isHidden = false
         liveStarted = Date(); firstLiveRows = nil; firstLiveMap = nil
+        endScanActivity()
+        scanActivity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Scanning")
         calmVolumeScan = isWholeVolumeScan
         #if DEBUG
         if measureLive {
@@ -647,6 +650,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     private func finishFailedScan(_ error: Error, path: String, presentAlert: Bool = true) {
         liveTickTask?.cancel(); liveTickTask = nil
+        endScanActivity()
         let failedLive = liveScan
         liveScan = nil; liveFrame = nil; liveRows = [:]; liveTypes = []
         if let failedLive { DispatchQueue.global(qos: .utility).async { withExtendedLifetime(failedLive) {} } }
@@ -710,9 +714,10 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         #endif
         if !final { mapView.crossfadeToFinal() }
         tree = result; checkingSharedFiles = !final; sharedFilesChecked = final; isScanning = !final
+        if final { endScanActivity() }
         if final { progress.stopAnimation(nil); progress.isHidden = true; showScanControls(false) }
         else { progress.isIndeterminate = false; progress.doubleValue = 0; progress.isHidden = false }
-        columnTask?.cancel(); columnTask = nil; columnImages = [:]; columnTypeTotals = [:]
+        columnTask?.cancel(); columnTask = nil; columnGeneration += 1; columnImages = [:]
         #if DEBUG
         if measureLive { print(String(format: "measure live before outline %.1f ms", Date().timeIntervalSince(publishStarted) * 1000)) }
         #endif
@@ -770,9 +775,11 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         guard let model = liveScan, tree == nil else { return }
         let expanded = Array(expandedIDs)
-        let ids = Array(Set([Int32(0), zoomNode] + expanded + (liveRows[zoomNode] ?? []).prefix(Tokens.livePreviewLimit).filter(\.isDirectory).map(\.id)))
-        let finished = model.finishedTopFolders()
-        let maySort = finished.count != lastSortedFinishedCount && !((outline as? ActionOutlineView)?.pointerInside ?? false) && !((outline as? ActionOutlineView)?.acting ?? false)
+        // The calm view (zoom 0) draws from the finished-folder sums, so it needs only the root and expanded rows.
+        let previewIDs = zoomNode == 0 ? [] : (liveRows[zoomNode] ?? []).prefix(Tokens.livePreviewLimit).filter(\.isDirectory).map(\.id)
+        let ids = Array(Set([Int32(0), zoomNode] + expanded + previewIDs))
+        let finishedCount = model.finishedTopFolderCount
+        let maySort = finishedCount != lastSortedFinishedCount && !((outline as? ActionOutlineView)?.pointerInside ?? false) && !((outline as? ActionOutlineView)?.acting ?? false)
         let oldRows = liveRows
         #if DEBUG
         e2eRefreshAfterCapture?()
@@ -794,6 +801,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             return (frame, prepared, changed)
         }.value
         guard !Task.isCancelled, liveScan === model, tree == nil else { return }
+        let finished = frame.finished
         let currentSelection = selectedNode
         let currentScroll = outline.enclosingScrollView?.contentView.bounds.origin
         let applyStarted = Date()
@@ -802,7 +810,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             let rows = preparedRows[id] ?? []
             liveRows[id] = rows
         }
-        if maySort { lastSortedFinishedCount = finished.count }
+        if maySort { lastSortedFinishedCount = finishedCount }
         let selectedLiveType = highlightedType.flatMap { id in id >= 0 && Int(id) < liveTypes.count ? liveTypes[Int(id)].name : nil }
         // The type list keeps its order between finish events; only a re-sort moves rows.
         var orderedTypes = frame.extensions
@@ -810,7 +818,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             let rank = Dictionary(uniqueKeysWithValues: liveTypes.enumerated().map { ($0.element.name, $0.offset) })
             orderedTypes.sort { (rank[$0.name] ?? Int.max) < (rank[$1.name] ?? Int.max) }
         }
-        if maySort { updatePinnedTypes(finished: finished) }
+        if maySort { updatePinnedTypes(top: frame.topTypeNames) }
         liveTypes = orderedTypes
         topFolderCount = (frame.children[0] ?? []).filter(\.isDirectory).count
         types.reloadData()
@@ -877,18 +885,16 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     private func resetCalmScan() {
         columnTask?.cancel(); columnTask = nil
-        columnImages = [:]; columnTypeTotals = [:]; columnFailed = []; pinnedTypes = []
+        columnGeneration += 1; columnImages = [:]; columnFailed = []; pinnedTypes = []
         lastSortedFinishedCount = -1; calmFinishedCount = -1; columnDenominator = 0; columnsKey = ""
         stripeTexts = (title: "", detail: ""); lastStripeUpdate = Date.distantPast; topFolderCount = 0; columnRevision = 0
     }
     // Pinned colours: the type names in the order they first reached the top 6 of finished folders.
     // Folder trees and the type colours use the same order for the whole scan.
-    private func updatePinnedTypes(finished: [FinishedFolder]) {
-        var sums: [String: Int64] = [:]
-        for folder in finished {
-            for total in columnTypeTotals[folder.id] ?? [] { sums[total.name, default: 0] += total.bytes }
-        }
-        let top = sums.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(6).map(\.key)
+    private func endScanActivity() {
+        if let scanActivity { ProcessInfo.processInfo.endActivity(scanActivity); self.scanActivity = nil }
+    }
+    private func updatePinnedTypes(top: [String]) {
         for name in top where !pinnedTypes.contains(name) { pinnedTypes.append(name) }
     }
     private func liveSwatchIndex(_ name: String, row: Int) -> Int {
@@ -897,7 +903,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     // Draws the step 1 map: one column per big finished folder, a small column, and the striped block.
     private func drawCalmColumns(_ model: LiveScan, frame: LiveSnapshot) {
-        let finished = model.finishedTopFolders()
+        let finished = frame.finished
         let changed = finished.count != calmFinishedCount
         if changed { calmFinishedCount = finished.count }
         let wholeVolume = calmVolumeScan && frame.volumeUsedBytes > 0
@@ -909,17 +915,12 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let widthPt = Double(mapView.bounds.width), heightPx = Int((mapView.bounds.height * scale).rounded())
         guard widthPt > 0, heightPx > 0 else { return }
         let layout = ScanColumns.layout(finished: finished.map { (id: $0.id, bytes: $0.bytes) }, denominator: columnDenominator, width: widthPt)
-        var bigPx: [Int32: Int] = [:]
+        // A folder gets one render, at its first width. Later width changes stretch that image (.resize); the final tree replaces it.
+        var jobs: [(id: Int32, widthPx: Int)] = []
         for column in layout.columns {
             guard let id = column.ids.first else { continue }
-            bigPx[id] = Int((column.width * scale).rounded())
-        }
-        var jobs: [(id: Int32, widthPx: Int)] = []
-        for folder in finished where !columnFailed.contains(folder.id) {
-            let px = bigPx[folder.id] ?? 0
-            let needsTypes = columnTypeTotals[folder.id] == nil
-            let needsImage = px > 0 && columnImages[folder.id]?.width != px
-            if needsTypes || needsImage { jobs.append((id: folder.id, widthPx: px)) }
+            let px = Int((column.width * scale).rounded())
+            if px > 0, columnImages[id] == nil, !columnFailed.contains(id) { jobs.append((id: id, widthPx: px)) }
         }
         if columnTask == nil && !jobs.isEmpty { startColumnRender(jobs, model: model, heightPx: heightPx) }
         if changed || Date().timeIntervalSince(lastStripeUpdate) >= 1 {
@@ -934,42 +935,52 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             }
             stripeTexts = (title: title, detail: detail)
         }
-        let names = Dictionary(uniqueKeysWithValues: finished.map { ($0.id, $0.name) })
-        let sizes = Dictionary(uniqueKeysWithValues: finished.map { ($0.id, format($0.bytes)) })
-        let images = columnImages.mapValues(\.image)
         let key = "\(finished.count)|\(columnDenominator)|\(mapView.bounds.width)x\(mapView.bounds.height)|\(columnRevision)|\(stripeTexts.title)|\(stripeTexts.detail)|\(layout.columns.map { "\($0.ids.first ?? -1):\(Int($0.width))" }.joined(separator: ","))|\(layout.small?.bytes ?? -1)"
         guard key != columnsKey || !mapView.showsColumns else { return }  // redraw after a zoomed-in preview replaced the columns
         columnsKey = key
+        // Names and sizes are only needed for the columns on screen, and only when the layout is redrawn.
+        let shown = Set(layout.columns.compactMap { $0.ids.first })
+        var names: [Int32: String] = [:], sizes: [Int32: String] = [:]
+        for folder in finished where shown.contains(folder.id) {
+            names[folder.id] = folder.name
+            sizes[folder.id] = format(folder.bytes)
+        }
+        let images = columnImages.mapValues(\.image)
         let smallLabel = layout.small.map { "Smaller folders · \(format($0.bytes))" }
         mapView.showColumns(layout, images: images, names: names, sizes: sizes, stripeTitle: stripeTexts.title, stripeDetail: stripeTexts.detail, smallLabel: smallLabel)
         if firstLiveMap == nil { firstLiveMap = Date().timeIntervalSince(liveStarted) }
     }
+    // One detached task renders the jobs in order. It stops before each folder and before each apply once cancelled.
     private func startColumnRender(_ jobs: [(id: Int32, widthPx: Int)], model: LiveScan, heightPx: Int) {
         let typeOrder = pinnedTypes
         let params = Tokens.mapParams(dark: dark)
-        columnTask = Task { [weak self] in
+        columnGeneration += 1
+        let generation = columnGeneration
+        columnTask = Task.detached(priority: .userInitiated) { [weak self] in
             for job in jobs {
                 guard !Task.isCancelled else { break }
-                let outcome = await Task.detached(priority: .userInitiated) { () -> ColumnRender? in
-                    guard let tree = model.folderTree(of: job.id, typeOrder: typeOrder) else { return nil }
-                    guard job.widthPx > 0 else { return ColumnRender(image: nil, types: tree.extensions) }
+                let image: CGImage? = model.folderTree(of: job.id, typeOrder: typeOrder).flatMap { tree in
                     let layout = Treemap.layout(tree: tree, rootNode: 0, widthPx: job.widthPx, heightPx: heightPx, params: params)
                     var rgba: [UInt8] = []
                     Treemap.shade(layout, into: &rgba, params: params)
-                    guard let image = columnCGImage(rgba, width: job.widthPx, height: heightPx) else { return nil }
-                    return ColumnRender(image: image, types: tree.extensions)
-                }.value
-                guard let self, !Task.isCancelled, self.liveScan === model else { break }
-                if let outcome {
-                    if let image = outcome.image { self.columnImages[job.id] = (width: job.widthPx, image: image) }
-                    self.columnTypeTotals[job.id] = outcome.types
-                    self.columnRevision += 1
-                } else {
-                    self.columnFailed.insert(job.id)
-                    self.showError("Could not draw a folder during the scan.")
+                    return columnCGImage(rgba, width: job.widthPx, height: heightPx)
                 }
+                let proceed = await MainActor.run { () -> Bool in
+                    guard let owner = self, !Task.isCancelled, owner.liveScan === model, owner.columnGeneration == generation else { return false }
+                    if let image {
+                        owner.columnImages[job.id] = (width: job.widthPx, image: image)
+                    } else {
+                        owner.columnFailed.insert(job.id)
+                        owner.showError("Could not draw a folder during the scan.")
+                    }
+                    owner.columnRevision += 1
+                    return true
+                }
+                if !proceed { break }
             }
-            self?.columnTask = nil
+            await MainActor.run {
+                if let owner = self, owner.columnGeneration == generation { owner.columnTask = nil }
+            }
         }
     }
     private func showLiveMap(_ frame: LiveSnapshot) {
@@ -993,6 +1004,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     @objc private func cancelScan() {
         guard isScanning else { return }
         scanTask?.cancel(); scanVersion += 1; isScanning = false; checkingSharedFiles = false
+        endScanActivity()
         liveTickTask?.cancel()
         resetCalmScan()
         showScanControls(false)
@@ -1408,9 +1420,11 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         elapsedTimer?.invalidate(); elapsedTimer = nil
         if scanning {
             updateElapsed()
-            elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.updateElapsed() }
             }
+            timer.tolerance = 0.1
+            elapsedTimer = timer
         }
         layoutStatusLine()
     }
@@ -2146,10 +2160,6 @@ struct MacDiskStatsMain {
 }
 
 // Treemap image for one calm column, built off the main thread (same pixel format as MapView.show).
-private struct ColumnRender: Sendable {
-    let image: CGImage?
-    let types: [ExtensionTotal]
-}
 private func columnCGImage(_ rgba: [UInt8], width: Int, height: Int) -> CGImage? {
     guard width > 0, height > 0, rgba.count == width * height * 4 else { return nil }
     guard let provider = CGDataProvider(data: Data(rgba) as CFData) else { return nil }
