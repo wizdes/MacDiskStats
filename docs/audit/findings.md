@@ -8,7 +8,7 @@
 | R3 | permission fallback never fires: matches NSPOSIXErrorDomain, scanner throws ScanError.cannotOpen; raw "error 0" alert | Main.swift:581-586, Scanner.swift:379 | m5-main-fixes | fixed (scan-flow fixes) |
 | R4 | Full Disk Access banner shows on every / scan, button unexplained | Main.swift:1251-1275 | m5-main-fixes | fixed (scan-flow fixes) |
 | R5 | no NS…UsageDescription purpose strings (Desktop/Documents/Downloads/removable/network) | scripts/build.sh Info.plist | m5-store-packaging | fixed a0b40e1 |
-| R6 | Cancel leaves blank window with no control; reopen start sheet | Main.swift:350,365 | m5-main-fixes | in m5-live-speed |
+| R6 | Cancel leaves blank window with no control; reopen start sheet | Main.swift:350,365 | m5-main-fixes | fixed 47cf48e |
 | R7 | /private/tmp → /tmp path mismatch: grant key vs scan path, re-prompt loop | FolderAccess.swift:71, Main.swift:348,363 | m5-grant-path-keys | fixed 10876c0 |
 | R8a | grantedPaths unused (start-sheet rows) | Main.swift | m2-grant-rows | fixed 98afeef |
 | R8b | privacy manifest: DDA9.1 and SystemBootTime may be unneeded | Resources/PrivacyInfo.xcprivacy | m5-store-packaging | fixed a0b40e1 |
@@ -24,7 +24,7 @@ Review-notes sentences from this lens are kept for M6.
 | X1 | Cancel/failure in step 2 shows Frees "0 B" on every row (false); Esc in Quick Look cancels the scan | Main.swift:148,583,791,998,1118; Scanner.swift:280 | m5-main-fixes | fixed (scan-flow fixes) |
 | X2 | ScanError not LocalizedError: "ScanError error 0" alerts; STORE re-ask never fires (same as R3) | Scanner.swift:379; Main.swift:589-596 | m5-main-fixes | fixed (scan-flow fixes) |
 | X3 | "Rescan Folder" rescans the whole root | Main.swift:1320 | m5-main-fixes (rename to make honest, or real subtree rescan) | fixed (scan-flow fixes) |
-| X4 | Cancel leaves blank window, only "No scan yet" text (same as R6) | Main.swift:365,380 | m5-main-fixes | in m5-live-speed |
+| X4 | Cancel leaves blank window, only "No scan yet" text (same as R6) | Main.swift:365,380 | m5-main-fixes | fixed 47cf48e |
 | X5 | First scan asks twice; picking a subfolder in the panel silently scans it instead | Main.swift:368-381 | m5-main-fixes | fixed (scan-flow fixes) |
 | X6 | Missing About, Hide ⌘H, Close ⌘W, Minimize ⌘M, Window menu, Help; no reopen after main window closes (with R8c) | Main.swift:226 | m5-main-fixes | fixed a3abcd9 |
 | X7 | Top 100 window: opens bottom-left; each ⌘L adds a window and old ones go blank; row click raises main window | Main.swift:1019,1051,1356 | m5-main-fixes | fixed a3abcd9 |
@@ -73,12 +73,12 @@ WM = Main.swift at live-wiring commit d0fac7c (merged); SC = Scanner.swift.
 | P1 | BLOCKER per-top-folder main-thread work each tick: apply 193-629 ms on 20,000 folders vs 15 ms | WM:763,885,922-923; SC:127-132 | m5-live-speed | fixed (speed fixes 7eaf500) |
 | P2 | full folderTree copy per finished folder just for type totals; lock waits | WM:903-909,939; SC:361,383 | m5-live-speed | fixed (speed fixes 7eaf500) |
 | P3 | updatePinnedTypes re-sums and sorts all types on main each tick (163 ms at 60k types) | WM:871-878 | m5-live-speed | fixed (speed fixes 7eaf500) |
-| P4 | memory peak at end of step 1 (+~750 MB est.); inner detached tasks ignore cancel | WM:704,864,938 | m5-live-speed | in m5-calm-polish |
+| P4 | memory peak at end of step 1 (+~750 MB est.); inner detached tasks ignore cancel | WM:704,864,938 | m5-live-speed | inner-task cancel and FIFO freeing done; peak not re-measured |
 | P5 | width change re-copies folder trees (resize, scale doubling) | WM:907,939 | m5-live-speed | fixed (speed fixes 7eaf500) |
 | P6 | stripe bitmap redrawn at Retina size on main per showColumns | MapView.swift:106,147,191 | m5-live-speed | fixed (speed fixes 7eaf500) |
 | P7 | cancelled columnTask clears the new handle on Rescan; second chain starts | WM:957 | m5-live-speed | fixed (speed fixes 7eaf500) |
 | P8 | prioritize filters every queue twice with parent walk, on main under lock | SC:148-173 | m5-live-speed | fixed (speed fixes 7eaf500) |
-| P9 | low: consumed jobs never freed; completionOrder 8 B/node; no beginActivity (App Nap); 1 Hz timer without tolerance | SC:276-281,440; WM:1395 | m5-live-speed | in m5-calm-polish |
+| P9 | low: consumed jobs never freed; completionOrder 8 B/node; no beginActivity (App Nap); 1 Hz timer without tolerance | SC:276-281,440; WM:1395 | m5-live-speed | beginActivity, timer tolerance, FIFO freeing done; completionOrder kept |
 | P10 | each tick snapshots children of up to 48 top folders under lock (tick 989-1387 ms on flat fixture; step 1 9.0 s vs 5.7 s) — calm view doesn't need them at zoom 0 | WM:762; SC:96-122 | m5-live-speed | fixed (speed fixes 7eaf500) |
-| P11 | updateStatus sets path bar URL every tick (LaunchServices on main); types.reloadData every tick | WM:805 | m5-live-speed | in m5-calm-polish |
-| P12 | no test gates tick/apply/peak memory | Tests | m5-live-speed (add an apply-time budget check on a wide fixture) | in m5-calm-polish |
+| P11 | updateStatus sets path bar URL every tick (LaunchServices on main); types.reloadData every tick | WM:805 | m5-live-speed | path bar fixed; types reload follow-up |
+| P12 | no test gates tick/apply/peak memory | Tests | m5-live-speed (add an apply-time budget check on a wide fixture) | follow-up |
