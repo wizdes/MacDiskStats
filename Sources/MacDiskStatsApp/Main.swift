@@ -3,6 +3,9 @@ import DiskCore
 import QuickLookUI
 import UniformTypeIdentifiers
 
+// A live type row: a name and its bytes. DiskCore's ExtensionTotal has no public initializer, so the calm list uses this.
+private struct LiveType { let name: String; let bytes: Int64 }
+
 @MainActor private final class AppearanceView: NSView {
     var onAppearanceChange: (() -> Void)?
     override func viewDidChangeEffectiveAppearance() {
@@ -59,7 +62,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var liveScan: LiveScan?
     private var liveRows: [Int32: [LiveNode]] = [:]
     private var expandedIDs = Set<Int32>()
-    private var liveTypes: [ExtensionTotal] = []
+    private var liveTypes: [LiveType] = []
     private var liveFrame: LiveSnapshot?
     // Calm scan view (step 1): one column per finished top folder, images cached by folder id.
     private var pinnedTypes: [String] = []
@@ -72,6 +75,9 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var columnDenominator: Int64 = 0
     private var columnsKey = ""
     private var calmFinishedCount = -1
+    // Step 1 type list: sums over finished top folders, recomputed only when a folder finishes. Nil outside step 1.
+    private var calmTypesCount = -1
+    private var calmTypeTotal: Int64?
     private var columnRevision = 0
     private var calmVolumeScan = false
     private var stripeTexts: (title: String, detail: String) = (title: "", detail: "")
@@ -699,8 +705,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             scrollPoint = outline.enclosingScrollView?.contentView.bounds.origin
         }
         let selectedType = highlightedType.flatMap { id -> String? in
-            let names = previous?.extensions ?? liveTypes
-            return id >= 0 && Int(id) < names.count ? names[Int(id)].name : nil
+            let names = previous?.extensions.map(\.name) ?? liveTypes.map(\.name)
+            return id >= 0 && Int(id) < names.count ? names[Int(id)] : nil
         }
         #if DEBUG
         if measureLive { print(String(format: "measure live pre-publish capture %.1f ms", Date().timeIntervalSince(publishStarted) * 1000)) }
@@ -766,6 +772,19 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if measureLive { print(String(format: "measure live publish render scheduling %.1f ms", Date().timeIntervalSince(renderScheduledAt) * 1000)) }
         #endif
     }
+    // Type totals over the given finished folders, from the snapshot's per-folder type sums. Ordered by bytes, or by the
+    // previous order when a re-sort is not allowed (the pointer is in the outline).
+    private func calmTypeTotals(_ frame: LiveSnapshot, ids: [Int32], previous: [LiveType], sortByBytes: Bool) -> [LiveType] {
+        var sums: [String: Int64] = [:]
+        for id in ids { for total in frame.mapTypes[id] ?? [] { sums[total.name, default: 0] += total.bytes } }
+        let rank = Dictionary(uniqueKeysWithValues: previous.enumerated().map { ($0.element.name, $0.offset) })
+        let rows = sums.filter { $0.value > 0 }.map { LiveType(name: $0.key, bytes: $0.value) }
+        return rows.sorted { a, b in
+            let ra = sortByBytes ? 0 : (rank[a.name] ?? Int.max), rb = sortByBytes ? 0 : (rank[b.name] ?? Int.max)
+            if ra != rb { return ra < rb }
+            return a.bytes == b.bytes ? a.name < b.name : a.bytes > b.bytes
+        }
+    }
     private func refreshLive() async {
         let tickStarted = Date()
         defer {
@@ -777,9 +796,13 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let expanded = Array(expandedIDs)
         // The calm view (zoom 0) draws from the finished-folder sums, so it needs only the root and expanded rows.
         let previewIDs = zoomNode == 0 ? [] : (liveRows[zoomNode] ?? []).prefix(Tokens.livePreviewLimit).filter(\.isDirectory).map(\.id)
-        let ids = Array(Set([Int32(0), zoomNode] + expanded + previewIDs))
         let finishedCount = model.finishedTopFolderCount
         let maySort = finishedCount != lastSortedFinishedCount && !((outline as? ActionOutlineView)?.pointerInside ?? false) && !((outline as? ActionOutlineView)?.acting ?? false)
+        // Step 1 (top folders still being read): the type list sums finished folders only, so it changes when one finishes.
+        let calmStep = model.readingTopFolder() != nil
+        let calmTypesDue = calmStep && finishedCount != calmTypesCount
+        let calmTypeIDs = calmTypesDue ? model.finishedTopFolders().map(\.id) : []
+        let ids = Array(Set([Int32(0), zoomNode] + expanded + previewIDs + calmTypeIDs))
         let oldRows = liveRows
         #if DEBUG
         e2eRefreshAfterCapture?()
@@ -813,13 +836,23 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if maySort { lastSortedFinishedCount = finishedCount }
         let selectedLiveType = highlightedType.flatMap { id in id >= 0 && Int(id) < liveTypes.count ? liveTypes[Int(id)].name : nil }
         // The type list keeps its order between finish events; only a re-sort moves rows.
-        var orderedTypes = frame.extensions
-        if !maySort, !liveTypes.isEmpty {
-            let rank = Dictionary(uniqueKeysWithValues: liveTypes.enumerated().map { ($0.element.name, $0.offset) })
-            orderedTypes.sort { (rank[$0.name] ?? Int.max) < (rank[$1.name] ?? Int.max) }
+        if calmStep {
+            // Between finishes the list keeps its rows, order and percentages; only a finish recomputes it.
+            if calmTypesDue {
+                liveTypes = calmTypeTotals(frame, ids: calmTypeIDs, previous: liveTypes, sortByBytes: maySort)
+                calmTypesCount = finishedCount
+                calmTypeTotal = liveTypes.reduce(Int64(0)) { $0 + $1.bytes }
+            }
+        } else {
+            calmTypesCount = -1; calmTypeTotal = nil
+            var orderedTypes = frame.extensions
+            if !maySort, !liveTypes.isEmpty {
+                let rank = Dictionary(uniqueKeysWithValues: liveTypes.enumerated().map { ($0.element.name, $0.offset) })
+                orderedTypes.sort { (rank[$0.name] ?? Int.max) < (rank[$1.name] ?? Int.max) }
+            }
+            liveTypes = orderedTypes.map { LiveType(name: $0.name, bytes: $0.bytes) }
         }
         if maySort { updatePinnedTypes(top: frame.topTypeNames) }
-        liveTypes = orderedTypes
         topFolderCount = (frame.children[0] ?? []).filter(\.isDirectory).count
         types.reloadData()
         if let selectedLiveType, let newIndex = liveTypes.firstIndex(where: { $0.name == selectedLiveType }) {
@@ -886,7 +919,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private func resetCalmScan() {
         columnTask?.cancel(); columnTask = nil
         columnGeneration += 1; columnImages = [:]; columnFailed = []; pinnedTypes = []
-        lastSortedFinishedCount = -1; calmFinishedCount = -1; columnDenominator = 0; columnsKey = ""
+        lastSortedFinishedCount = -1; calmFinishedCount = -1; calmTypesCount = -1; calmTypeTotal = nil; columnDenominator = 0; columnsKey = ""
         stripeTexts = (title: "", detail: ""); lastStripeUpdate = Date.distantPast; topFolderCount = 0; columnRevision = 0
     }
     // Pinned colours: the type names in the order they first reached the top 6 of finished folders.
@@ -1188,7 +1221,20 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 cell.textField?.font = node.isUnreadable ? Tokens.unreadableFont : Tokens.bodyFont
                 cell.imageView?.image = node.isDirectory ? folderIcon : fileIcon
             case "Size":
-                cell.textField?.stringValue = node.isUnreadable ? "unreadable" : (node.isSizing ? (node.bytes == 0 ? "" : "\(format(node.bytes)) so far") : format(node.bytes))
+                // "<size> so far" when it fits the column; otherwise "<size>…" with a tooltip, so it never truncates mid-word.
+                var sizeText = node.isUnreadable ? "unreadable" : format(node.bytes)
+                cell.textField?.toolTip = nil
+                if node.isSizing && !node.isUnreadable && node.bytes > 0 {
+                    let font = cell.textField?.font ?? Tokens.numberFont
+                    // The label's real width can be narrower than the column (its frame follows the cell), so use the smaller of the two.
+                    var room = column.width - 2 * Tokens.cellInset
+                    if let field = cell.textField, field.bounds.width > 0 { room = min(room, field.bounds.width) }
+                    let full = "\(format(node.bytes)) so far"
+                    if (full as NSString).size(withAttributes: [.font: font]).width + 2 <= room { sizeText = full } else {
+                        sizeText = "\(format(node.bytes))…"; cell.textField?.toolTip = "Still reading"
+                    }
+                } else if node.isSizing { sizeText = "" }
+                cell.textField?.stringValue = sizeText
                 cell.textField?.textColor = node.isSizing ? Tokens.muted(dark) : Tokens.text(dark)
                 if let spinner = cell.subviews.compactMap({ $0 as? NSProgressIndicator }).first {
                     let animate = node.isSizing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -1243,15 +1289,15 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let kind = column.identifier.rawValue
         let cell = cellView(in: tableView, key: kind, right: kind == "Size" || kind == "%")
         if tableView === types {
-            let ext = tree?.extensions[row] ?? liveTypes[row]
+            let (typeName, typeBytes): (String, Int64) = tree.map { ($0.extensions[row].name, $0.extensions[row].bytes) } ?? (liveTypes[row].name, liveTypes[row].bytes)
             switch kind {
             case "Type":
-                cell.textField?.stringValue = ext.name.isEmpty ? "(no extension)" : ".\(ext.name)"
-                cell.imageView?.image = swatch(tree == nil ? liveSwatchIndex(ext.name, row: row) : row)
-            case "Size": cell.textField?.stringValue = format(ext.bytes)
+                cell.textField?.stringValue = typeName.isEmpty ? "(no extension)" : ".\(typeName)"
+                cell.imageView?.image = swatch(tree == nil ? liveSwatchIndex(typeName, row: row) : row)
+            case "Size": cell.textField?.stringValue = format(typeBytes)
             default:
-                let total = tree?.countedSize[0] ?? liveFrame?.countedBytes ?? 0
-                cell.textField?.stringValue = String(format: "%.1f%%", Double(ext.bytes) / Double(max(1, total)) * 100)
+                let total = tree?.countedSize[0] ?? calmTypeTotal ?? liveFrame?.countedBytes ?? 0
+                cell.textField?.stringValue = String(format: "%.1f%%", Double(typeBytes) / Double(max(1, total)) * 100)
             }
         } else if tableView === topTable {
             guard let tree else { return nil }

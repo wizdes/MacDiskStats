@@ -122,11 +122,17 @@ import DiskCore
         block.contentsGravity = .resize
         block.contentsScale = scale
         if let label, !label.isEmpty {
-            let text = textLayer(label, font: Tokens.columnLabelFont, color: .white, scale: scale)
-            text.shadowColor = NSColor.black.cgColor
-            text.shadowOpacity = 0.55
-            text.shadowRadius = 2
-            text.shadowOffset = CGSize(width: 0, height: -1)
+            // White with a shadow only over a coloured image; a column with no image yet gets the stripe ink.
+            let text: CATextLayer
+            if image != nil {
+                text = textLayer(label, font: Tokens.columnLabelFont, color: .white, scale: scale)
+                text.shadowColor = NSColor.black.cgColor
+                text.shadowOpacity = 0.55
+                text.shadowRadius = 2
+                text.shadowOffset = CGSize(width: 0, height: -1)
+            } else {
+                text = textLayer(label, font: Tokens.columnLabelFont, color: Tokens.stripeTitleInk(dark), scale: scale)
+            }
             let inset = Tokens.columnLabelInset, line = Tokens.columnLabelHeight
             if frame.width >= Tokens.columnLabelMinWidth {
                 text.frame = CGRect(x: inset, y: frame.height - inset - line, width: frame.width - 2 * inset, height: line)
@@ -150,10 +156,10 @@ import DiskCore
         block.contentsScale = scale
         guard frame.width >= Tokens.stripeMinTextWidth else { return block }
         let mid = frame.height / 2
-        let titleLayer = textLayer(title, font: Tokens.stripeTitleFont, color: Tokens.text(dark), scale: scale)
+        let titleLayer = textLayer(title, font: Tokens.stripeTitleFont, color: Tokens.stripeTitleInk(dark), scale: scale)
         titleLayer.alignmentMode = .center
         titleLayer.frame = CGRect(x: 0, y: mid + 2, width: frame.width, height: Tokens.stripeTitleHeight)
-        let detailLayer = textLayer(detail, font: Tokens.stripeDetailFont, color: Tokens.muted(dark), scale: scale)
+        let detailLayer = textLayer(detail, font: Tokens.stripeDetailFont, color: Tokens.stripeDetailInk(dark), scale: scale)
         detailLayer.alignmentMode = .center
         detailLayer.frame = CGRect(x: 0, y: mid - 2 - Tokens.stripeDetailHeight, width: frame.width, height: Tokens.stripeDetailHeight)
         block.addSublayer(titleLayer)
