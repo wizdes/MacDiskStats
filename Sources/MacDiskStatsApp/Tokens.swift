@@ -116,6 +116,10 @@ import DiskCore
     // Dynamic system colors: they follow light/dark switches and stay readable on the selected-row highlight.
     static func text(_ dark: Bool) -> NSColor { .labelColor }
     static func muted(_ dark: Bool) -> NSColor { .secondaryLabelColor }
+    // Fixed inks for the striped block, whose base is a fixed grey: dark ink on the light stripe, light ink on the dark one.
+    // Contrast on the base: title about 13:1 (light) and 12:1 (dark); detail about 6.7:1 (light) and 6.8:1 (dark).
+    static func stripeTitleInk(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.95, alpha: 1) : NSColor(calibratedWhite: 0.1, alpha: 1) }
+    static func stripeDetailInk(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.72, alpha: 1) : NSColor(calibratedWhite: 0.3, alpha: 1) }
     static func separator(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.28, alpha: 1) : NSColor(calibratedWhite: 0.88, alpha: 1) }
     static func selection(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedRed: 0.22, green: 0.45, blue: 0.78, alpha: 1) : NSColor(calibratedRed: 0.04, green: 0.39, blue: 0.85, alpha: 1) }
     static func sheetSelection(_ dark: Bool) -> NSColor { selection(dark).withAlphaComponent(dark ? 0.23 : 0.11) }
