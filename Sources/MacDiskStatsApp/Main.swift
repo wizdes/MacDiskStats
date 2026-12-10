@@ -155,7 +155,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         appearanceView.onAppearanceChange = { [weak self] in self?.refreshAppearance() }
         content = appearanceView
         window = NSWindow(contentRect: NSRect(origin: .zero, size: Tokens.windowSize), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "MacDiskStats"
+        window.title = AppInfo.name
         window.minSize = NSSize(width: Tokens.minWindowWidth, height: Tokens.minTopHeight + Tokens.minMapHeight + Tokens.statusHeight)
         window.center()
         window.delegate = self
@@ -195,6 +195,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ notification: Notification) { FolderAccess.shared.endAll() }
     func windowDidResize(_ notification: Notification) { layoutStatusLine(); scheduleMapRender() }
     func windowDidChangeBackingProperties(_ notification: Notification) { scheduleMapRender() }
 
@@ -224,8 +225,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     private func buildMenu() {
         let bar = NSMenu()
-        let app = NSMenuItem(); let appMenu = NSMenu(title: "MacDiskStats")
-        appMenu.addItem(withTitle: "Quit MacDiskStats", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let app = NSMenuItem(); let appMenu = NSMenu(title: AppInfo.name)
+        appMenu.addItem(withTitle: "Quit \(AppInfo.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         app.submenu = appMenu; bar.addItem(app)
         let file = NSMenuItem(); let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(withTitle: "New Scan", action: #selector(showStart), keyEquivalent: "n").target = self
@@ -260,7 +261,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         sheet.contentView = host
         let title = label("Scan a disk", font: Tokens.startTitleFont, color: Tokens.text(dark))
         title.frame = NSRect(x: Tokens.sheetPadding, y: sheetSize.height - Tokens.sheetTitleTop, width: 400, height: 30); host.addSubview(title)
-        let note = label("MacDiskStats reads names and sizes only. It never changes your files.", font: Tokens.statusFont, color: Tokens.muted(dark))
+        let note = label("\(AppInfo.name) reads names and sizes only. It never changes your files.", font: Tokens.statusFont, color: Tokens.muted(dark))
         note.frame = NSRect(x: Tokens.sheetPadding, y: sheetSize.height - Tokens.sheetNoteTop, width: 410, height: 19); host.addSubview(note)
         let listHeight = CGFloat(max(1, min(volumes.count, Tokens.sheetVisibleRows))) * Tokens.sheetRowHeight
         let list = NSScrollView(frame: NSRect(x: Tokens.sheetPadding, y: 69, width: sheetSize.width - 2 * Tokens.sheetPadding, height: listHeight))
@@ -342,7 +343,25 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if let sheet = startSheet { window.endSheet(sheet); sheet.orderOut(nil); startSheet = nil; startView = nil }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
-            if response == .OK, let path = panel.url?.path { self.startScan(path) }
+            if response == .OK, let url = panel.url {
+                do { try FolderAccess.shared.save(url) } catch { self.showError("Could not save access to \(url.path): \(error.localizedDescription)"); return }
+                self.startScan(url.path)
+            }
+            else if self.tree == nil && !self.isScanning { self.status.stringValue = "No scan yet" }
+        }
+    }
+    private func requestAccess(for path: String) {
+        if let sheet = startSheet { window.endSheet(sheet); sheet.orderOut(nil); startSheet = nil; startView = nil }
+        let panel = NSOpenPanel(); panel.directoryURL = URL(fileURLWithPath: path)
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.prompt = "Scan"
+        panel.message = "Choose the disk or folder to scan."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            if response == .OK, let url = panel.url {
+                do { try FolderAccess.shared.save(url) } catch { self.showError("Could not save access to \(url.path): \(error.localizedDescription)"); return }
+                self.startScan(url.path)
+            }
             else if self.tree == nil && !self.isScanning { self.status.stringValue = "No scan yet" }
         }
     }
@@ -442,6 +461,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     private func startScan(_ path: String) {
+        if !FolderAccess.shared.begin(path) { requestAccess(for: path); return }
         scanTask?.cancel(); renderWork?.cancel(); pendingRender = nil; renderVersion += 1; scanVersion += 1
         let version = scanVersion
         tree = nil; liveScan = nil; liveFrame = nil; liveRows = [:]; liveTypes = []; expandedIDs = []; liveTickTask?.cancel(); checkingSharedFiles = false; rootPath = path; zoomNode = 0; selectedNode = nil; hoveredNode = nil; highlightedType = nil; bannerDismissed = false; fullStatusSummary = ""
@@ -476,7 +496,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         outline.reloadData(); types.reloadData(); mapView.layoutData = nil; mapView.selectedNode = nil; mapView.show([], width: 0, height: 0); mapView.clearPreview()
         progress.isIndeterminate = true; progress.isHidden = false; progress.startAnimation(nil); isScanning = true
-        window.title = "MacDiskStats — \(URL(fileURLWithPath: path).lastPathComponent)"
+        window.title = "\(AppInfo.name) — \(URL(fileURLWithPath: path).lastPathComponent)"
         status.stringValue = "Scanning \(path)…"
         layoutStatusLine()
         scanTask = Task { [weak self] in
@@ -550,8 +570,19 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         status.stringValue = tree == nil ? "Scan failed: \(error.localizedDescription)" : "Shared file check failed: \(error.localizedDescription)"
         if tree != nil { summary.stringValue = status.stringValue; fullStatusSummary = summary.stringValue; layoutStatusLine() }
         else { pathBar.isHidden = true; summary.isHidden = true; status.isHidden = false; pathItemNodes.removeAll(); layoutStatusLine() }
+        #if STORE
+        if FolderAccess.isSandboxStore && Self.isPermissionDenied(error) { requestAccess(for: path) }
+        else if presentAlert { showError("Could not scan \(path): \(error.localizedDescription)") }
+        #else
         if presentAlert { showError("Could not scan \(path): \(error.localizedDescription)") }
+        #endif
         makeSnapshotIfNeeded()
+    }
+    private static func isPermissionDenied(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain, nsError.code == Int(EPERM) || nsError.code == Int(EACCES) { return true }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error { return isPermissionDenied(underlying) }
+        return false
     }
     private func publishTree(_ result: FileTree, final: Bool) {
         let publishStarted = Date()
@@ -754,7 +785,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         else { pathBar.isHidden = true; summary.isHidden = true; status.isHidden = false; pathItemNodes.removeAll(); layoutStatusLine() }
     }
     private func showError(_ message: String) {
-        let alert = NSAlert(); alert.messageText = "MacDiskStats could not finish"; alert.informativeText = message
+        let alert = NSAlert(); alert.messageText = "\(AppInfo.name) could not finish"; alert.informativeText = message
         alert.beginSheetModal(for: window)
     }
 
@@ -832,7 +863,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         while ancestor > 0 && ancestor != zoomNode { ancestor = tree.parent[Int(ancestor)] }
         if ancestor != zoomNode {
             zoomNode = 0
-            window.title = "MacDiskStats — \(tree.rootPath)"
+            window.title = "\(AppInfo.name) — \(tree.rootPath)"
             renderMap()
         }
         selectedNode = id; mapView.selectedNode = id; updateStatus()
@@ -1205,7 +1236,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             guard id >= 0, Int(id) < tree.parent.count else { return }
             selectNode(id, fromMap: true)
             if tree.flags[Int(id)].contains(.isDir) {
-                zoomNode = id; window.title = "MacDiskStats — \(tree.path(of: id))"; renderMap()
+                zoomNode = id; window.title = "\(AppInfo.name) — \(tree.path(of: id))"; renderMap()
             }
         } else if let model = liveScan, let node = model.node(id) {
             selectNode(id, fromMap: true)
@@ -1254,21 +1285,21 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     @objc private func zoomIn() {
         if tree == nil, let selectedNode, let node = liveScan?.node(selectedNode), node.isDirectory {
-            zoomNode = selectedNode; liveScan?.prioritize(selectedNode); window.title = "MacDiskStats — \(node.name)"; if let liveFrame { showLiveMap(liveFrame) }; return
+            zoomNode = selectedNode; liveScan?.prioritize(selectedNode); window.title = "\(AppInfo.name) — \(node.name)"; if let liveFrame { showLiveMap(liveFrame) }; return
         }
         guard let tree, let selectedNode, tree.flags[Int(selectedNode)].contains(.isDir) else { return }
-        zoomNode = selectedNode; window.title = "MacDiskStats — \(tree.path(of: zoomNode))"; renderMap()
+        zoomNode = selectedNode; window.title = "\(AppInfo.name) — \(tree.path(of: zoomNode))"; renderMap()
     }
     @objc private func zoomOut() {
         if tree == nil, zoomNode != 0, let node = liveScan?.node(zoomNode) {
             zoomNode = node.parent; if let liveFrame { showLiveMap(liveFrame) }; return
         }
         guard let tree, zoomNode != 0 else { return }
-        zoomNode = tree.parent[Int(zoomNode)]; window.title = "MacDiskStats — \(tree.path(of: zoomNode))"; renderMap()
+        zoomNode = tree.parent[Int(zoomNode)]; window.title = "\(AppInfo.name) — \(tree.path(of: zoomNode))"; renderMap()
     }
     @objc private func zoomTop() {
         if tree == nil { zoomNode = 0; if let liveFrame { showLiveMap(liveFrame) }; return }
-        guard let tree else { return }; zoomNode = 0; window.title = "MacDiskStats — \(tree.rootPath)"; renderMap()
+        guard let tree else { return }; zoomNode = 0; window.title = "\(AppInfo.name) — \(tree.rootPath)"; renderMap()
     }
     @objc private func rescan() { if let rootPath { startScan(rootPath) } }
     @objc private func rescanFolder() {
