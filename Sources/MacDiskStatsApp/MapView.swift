@@ -15,7 +15,7 @@ import DiskCore
     private var columnsActive = false
     private var finalPending = false
     private var fadePending = false
-    var hasPreview: Bool { !previewBoxes.isEmpty }
+    var hasPreview: Bool { !previewBoxes.isEmpty || columnsActive }
     private let frameLayer = CAShapeLayer()
     private var area: NSTrackingArea?
     var dark = false { didSet { layer?.backgroundColor = Tokens.mapBackground(dark).cgColor; updateFrame() } }
