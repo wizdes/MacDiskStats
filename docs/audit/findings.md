@@ -70,15 +70,15 @@ Review-notes sentences from this lens are kept for M6.
 WM = Main.swift at live-wiring commit d0fac7c (merged); SC = Scanner.swift.
 | # | Finding | Where | Fix task | Status |
 |---|---|---|---|---|
-| P1 | BLOCKER per-top-folder main-thread work each tick: apply 193-629 ms on 20,000 folders vs 15 ms | WM:763,885,922-923; SC:127-132 | m5-live-speed | open |
-| P2 | full folderTree copy per finished folder just for type totals; lock waits | WM:903-909,939; SC:361,383 | m5-live-speed | open |
-| P3 | updatePinnedTypes re-sums and sorts all types on main each tick (163 ms at 60k types) | WM:871-878 | m5-live-speed | open |
-| P4 | memory peak at end of step 1 (+~750 MB est.); inner detached tasks ignore cancel | WM:704,864,938 | m5-live-speed | open |
-| P5 | width change re-copies folder trees (resize, scale doubling) | WM:907,939 | m5-live-speed | open |
-| P6 | stripe bitmap redrawn at Retina size on main per showColumns | MapView.swift:106,147,191 | m5-live-speed | open |
-| P7 | cancelled columnTask clears the new handle on Rescan; second chain starts | WM:957 | m5-live-speed | open |
-| P8 | prioritize filters every queue twice with parent walk, on main under lock | SC:148-173 | m5-live-speed | open |
-| P9 | low: consumed jobs never freed; completionOrder 8 B/node; no beginActivity (App Nap); 1 Hz timer without tolerance | SC:276-281,440; WM:1395 | m5-live-speed | open |
-| P10 | each tick snapshots children of up to 48 top folders under lock (tick 989-1387 ms on flat fixture; step 1 9.0 s vs 5.7 s) — calm view doesn't need them at zoom 0 | WM:762; SC:96-122 | m5-live-speed | open |
-| P11 | updateStatus sets path bar URL every tick (LaunchServices on main); types.reloadData every tick | WM:805 | m5-live-speed | open |
-| P12 | no test gates tick/apply/peak memory | Tests | m5-live-speed (add an apply-time budget check on a wide fixture) | open |
+| P1 | BLOCKER per-top-folder main-thread work each tick: apply 193-629 ms on 20,000 folders vs 15 ms | WM:763,885,922-923; SC:127-132 | m5-live-speed | fixed (speed fixes 7eaf500) |
+| P2 | full folderTree copy per finished folder just for type totals; lock waits | WM:903-909,939; SC:361,383 | m5-live-speed | fixed (speed fixes 7eaf500) |
+| P3 | updatePinnedTypes re-sums and sorts all types on main each tick (163 ms at 60k types) | WM:871-878 | m5-live-speed | fixed (speed fixes 7eaf500) |
+| P4 | memory peak at end of step 1 (+~750 MB est.); inner detached tasks ignore cancel | WM:704,864,938 | m5-live-speed | in m5-calm-polish |
+| P5 | width change re-copies folder trees (resize, scale doubling) | WM:907,939 | m5-live-speed | fixed (speed fixes 7eaf500) |
+| P6 | stripe bitmap redrawn at Retina size on main per showColumns | MapView.swift:106,147,191 | m5-live-speed | fixed (speed fixes 7eaf500) |
+| P7 | cancelled columnTask clears the new handle on Rescan; second chain starts | WM:957 | m5-live-speed | fixed (speed fixes 7eaf500) |
+| P8 | prioritize filters every queue twice with parent walk, on main under lock | SC:148-173 | m5-live-speed | fixed (speed fixes 7eaf500) |
+| P9 | low: consumed jobs never freed; completionOrder 8 B/node; no beginActivity (App Nap); 1 Hz timer without tolerance | SC:276-281,440; WM:1395 | m5-live-speed | in m5-calm-polish |
+| P10 | each tick snapshots children of up to 48 top folders under lock (tick 989-1387 ms on flat fixture; step 1 9.0 s vs 5.7 s) — calm view doesn't need them at zoom 0 | WM:762; SC:96-122 | m5-live-speed | fixed (speed fixes 7eaf500) |
+| P11 | updateStatus sets path bar URL every tick (LaunchServices on main); types.reloadData every tick | WM:805 | m5-live-speed | in m5-calm-polish |
+| P12 | no test gates tick/apply/peak memory | Tests | m5-live-speed (add an apply-time budget check on a wide fixture) | in m5-calm-polish |
