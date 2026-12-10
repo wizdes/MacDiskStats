@@ -866,15 +866,21 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if maySort { lastSortedFinishedCount = finishedCount }
         let selectedLiveType = highlightedType.flatMap { id in id >= 0 && Int(id) < liveTypes.count ? liveTypes[Int(id)].name : nil }
         // The type list keeps its order between finish events; only a re-sort moves rows.
+        // Finished-folder totals keep the list steady between finishes. Until finished folders hold any typed bytes
+        // (none finished yet, or only empty or unreadable ones), the running totals show instead of a blank list.
+        var showFinishedTypes = false
         if calmStep && finishedCount > 0 {
-            // Between finishes the list keeps its rows, order and percentages; only a finish recomputes it.
-            // Before the first folder finishes there is nothing finished to count, so the running totals show instead of a blank list.
             if calmTypesDue || calmTypesCount < 0 {
-                liveTypes = calmTypeTotals(frame, ids: calmTypeIDs, previous: liveTypes, sortByBytes: maySort)
-                calmTypesCount = finishedCount
-                calmTypeTotal = liveTypes.reduce(Int64(0)) { $0 + $1.bytes }
-            }
-        } else {
+                let finishedTypes = calmTypeTotals(frame, ids: calmTypeIDs, previous: liveTypes, sortByBytes: maySort)
+                if !finishedTypes.isEmpty {
+                    liveTypes = finishedTypes
+                    calmTypesCount = finishedCount
+                    calmTypeTotal = liveTypes.reduce(Int64(0)) { $0 + $1.bytes }
+                    showFinishedTypes = true
+                }
+            } else { showFinishedTypes = calmTypeTotal != nil }
+        }
+        if !showFinishedTypes {
             calmTypesCount = -1; calmTypeTotal = nil
             var orderedTypes = frame.extensions
             if !maySort, !liveTypes.isEmpty {
