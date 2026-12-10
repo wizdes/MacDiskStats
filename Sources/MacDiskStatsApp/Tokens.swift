@@ -113,8 +113,9 @@ import DiskCore
     static func liveFolder(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.32, alpha: 1) : NSColor(calibratedWhite: 0.88, alpha: 1) }
     static func liveStripeBase(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.18, alpha: 1) : NSColor(calibratedRed: 228 / 255, green: 228 / 255, blue: 233 / 255, alpha: 1) }
     static func liveStripeLine(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.22, alpha: 1) : NSColor(calibratedRed: 216 / 255, green: 216 / 255, blue: 222 / 255, alpha: 1) }
-    static func text(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.91, alpha: 1) : NSColor(calibratedWhite: 0.12, alpha: 1) }
-    static func muted(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.70, alpha: 1) : NSColor(calibratedWhite: 0.39, alpha: 1) }
+    // Dynamic system colors: they follow light/dark switches and stay readable on the selected-row highlight.
+    static func text(_ dark: Bool) -> NSColor { .labelColor }
+    static func muted(_ dark: Bool) -> NSColor { .secondaryLabelColor }
     static func separator(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedWhite: 0.28, alpha: 1) : NSColor(calibratedWhite: 0.88, alpha: 1) }
     static func selection(_ dark: Bool) -> NSColor { dark ? NSColor(calibratedRed: 0.22, green: 0.45, blue: 0.78, alpha: 1) : NSColor(calibratedRed: 0.04, green: 0.39, blue: 0.85, alpha: 1) }
     static func sheetSelection(_ dark: Bool) -> NSColor { selection(dark).withAlphaComponent(dark ? 0.23 : 0.11) }
