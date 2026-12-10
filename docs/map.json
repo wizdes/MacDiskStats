@@ -1,0 +1,16 @@
+{
+  "name": "MacDiskStats",
+  "parts": [
+    {"id": "diskcore", "name": "DiskCore", "path": "Sources/DiskCore", "what": "Scanner, file tree, treemap layout, access path rules"},
+    {"id": "app", "name": "MacDiskStatsApp", "path": "Sources/MacDiskStatsApp", "what": "Window, map view, start sheet, folder access"},
+    {"id": "tools", "name": "Tools", "path": "Tools", "what": "Icon maker, map renderer, scan lab"},
+    {"id": "tests", "name": "Tests", "path": "Tests", "what": "Checks executable and window tests"},
+    {"id": "scripts", "name": "Scripts", "path": "scripts", "what": "Build, test, DMG and store package"}
+  ],
+  "edges": [
+    {"from": "app", "to": "diskcore"},
+    {"from": "tools", "to": "diskcore"},
+    {"from": "tests", "to": "diskcore"},
+    {"from": "scripts", "to": "app"}
+  ]
+}
