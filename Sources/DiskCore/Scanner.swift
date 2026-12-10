@@ -929,9 +929,11 @@ private final class Enrichment: @unchecked Sendable {
     var counted: [Int64]
     var priv: [Int64]
     var flags: [NodeFlags]
-    init(tree: FileTree, fd: Int32, options: ScanOptions, progress: (@Sendable (Int, Int) -> Void)?) {
+    let clonesSupported: Bool
+    init(tree: FileTree, fd: Int32, options: ScanOptions, progress: (@Sendable (Int, Int) -> Void)?, clonesSupported: Bool) {
         self.tree = tree; self.fd = fd; self.options = options
         self.progress = progress
+        self.clonesSupported = clonesSupported
         var allowed: Set<UInt64> = [tree.device[0]]
         if tree.rootPath == "/" { var data = stat(); if stat("/System/Volumes/Data", &data) == 0 { allowed.insert(UInt64(data.st_dev)) } }
         allowedDevices = allowed
@@ -965,7 +967,7 @@ private final class Enrichment: @unchecked Sendable {
         let oldFlags = tree.flags[i]
         guard !oldFlags.contains(.isDir) else { return nil }
         guard device == tree.device[i], inode == tree.inode[i] else { skip(id); return nil }
-        let size = max(0, allocated), privateSize = max(0, privateBytes)
+        let size = max(0, allocated), privateSize = clonesSupported ? max(0, privateBytes) : size
         let hardlink = linkCount > 1 && !oldFlags.contains(.symlink)
         let clone = !oldFlags.contains(.symlink) && refs > 1 && cloneID != 0
         let sharedMask = NodeFlags.hardlink.rawValue | NodeFlags.hardlinkDup.rawValue | NodeFlags.cloneShared.rawValue
@@ -1010,9 +1012,11 @@ private final class Enrichment: @unchecked Sendable {
 }
 
 private func enrich(_ tree: FileTree, options: ScanOptions, progress: (@Sendable (Int, Int) -> Void)?) async throws -> FileTree {
+    // Without clone support nothing is shared, so every plain file's Frees are its allocated bytes.
+    let clonesSupported = try URL(fileURLWithPath: tree.rootPath).resourceValues(forKeys: [.volumeSupportsFileCloningKey]).volumeSupportsFileCloning ?? false
     let fd = open(tree.rootPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard fd >= 0 else { throw Scanner.ScanError.cannotOpen(tree.rootPath, errno) }
-    let state = Enrichment(tree: tree, fd: fd, options: options, progress: progress)
+    let state = Enrichment(tree: tree, fd: fd, options: options, progress: progress, clonesSupported: clonesSupported)
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
             let group = DispatchGroup()
