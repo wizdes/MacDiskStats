@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Scan view options</title>
-<meta name="claude:search" content="Four design options for the scanning view of a Mac disk space map app, shown side by side at three moments of a scan. Each option has its tradeoff and weak point, and one is recommended. Like a design review board for a WinDirStat-style treemap.">
+<meta name="claude:search" content="Three design options (revised after two design reviews) for the scanning view of a Mac disk space map app, shown side by side at three moments of a scan. Each option has its tradeoff and weak point, and one is recommended. Like a design review board for a WinDirStat-style treemap.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap">
 <style>
 /* VOICE work: a design review board, calm and exact
@@ -34,6 +34,7 @@ figcaption{font-size:13px;color:var(--mute);margin-top:3px}
 .notes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;border-top:1px solid var(--rule)}
 .notes p{margin:4px 0;font-size:15px}
 .k{font-weight:600}
+.rev{border-bottom:1px solid var(--rule)}.rev ul{margin:8px 0 0;padding-left:20px;max-width:110ch;columns:2 420px;column-gap:40px}.rev li{margin:0 0 8px;break-inside:avoid}
 .weak .k{color:var(--weak)}
 .spec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;border-top:1px solid var(--rule)}
 .spec ol,.spec ul{padding-left:20px;margin:6px 0}
@@ -47,11 +48,11 @@ dialog::backdrop{background:rgba(0,0,0,.75)}
 </style></head><body>
 <section class="band top">
 <div>
-<h1>Which scanning view should MacDiskStats ship?</h1>
-<p class="ask">Today the map shows one column per folder, and every column changes width 4 times a second while the scan runs. You asked for a calmer view with less movement. Here are 4 options, each shown at 5 seconds, at 18 seconds, and during the second pass that checks shared files.</p>
+<h1>Which scanning view should FullDiskStats ship?</h1>
+<p class="ask">Today the map shows one column per folder, and every column changes width 4 times a second while the scan runs. You asked for a calmer view with less movement. Here are 3 options, revised after two design reviews. Each is shown early in step 1, late in step 1, and during step 2, which checks shared files. A also has its own frames for scanning a single folder (the usual case in the App Store version).</p>
 </div>
 <div class="pick">
-<p style="margin:0"><b>My pick: A, "Fill the known disk".</b> The map is useful from the first seconds, and a box never moves or changes size once it is drawn.</p>
+<p style="margin:0"><b>My pick: A, "Fill the known disk".</b> The map is useful from the first seconds. A folder appears once, at its final size, and stays put until step 1 ends.</p>
 <ol>
 <li>Reply with a letter (or "A, but…").</li>
 <li>I build that one in the app and compare it to these frames.</li>
@@ -60,9 +61,23 @@ dialog::backdrop{background:rgba(0,0,0,.75)}
 </div>
 </section>
 
+<section class="band rev">
+<h2>What the two reviews found, and what changed</h2>
+<ul>
+<li><span class="k">The progress bar jumped backwards</span> (66% to 47%) when the second pass began. Now each step has its own bar, labelled "Step 1 of 2" and "Step 2 of 2".</li>
+<li><span class="k">A's grey label was wrong for its area.</span> It now says how much is still to read in that block: disk used minus finished folders.</li>
+<li><span class="k">A assumed folders finish one by one, but today's scanner reads all folders at once</span>, so the big ones finish at the very end. A now needs the scanner to read one top folder at a time. That is a build cost, listed below.</li>
+<li><span class="k">Thin columns.</span> Folders under 4% of the disk now share one "Smaller folders" column, pinned to the right edge.</li>
+<li><span class="k">The type list still moved 4 times a second.</span> It now counts finished folders only, so it changes only when a folder finishes. Its % is of the disk, not of what was scanned so far.</li>
+<li><span class="k">No way to stop.</span> Every option has a Stop button (⌘.).</li>
+<li><span class="k">Unexplained numbers.</span> "50 GB not counted" now gives its reason. The final map labels its folders.</li>
+<li><span class="k">C reused type colours for folders and repeated the folder list.</span> Folders are now slate tones, and the bar labels itself, so there is no list. D, which redrew the whole map every 2 s, is dropped.</li>
+</ul>
+</section>
+
 <section class="band">
 <div class="grid" id="grid"></div>
-<p class="small" style="margin-top:14px">Mockups drawn in HTML with the app's own colours and sizes, from a sample scan of a 414 GB Mac. Click a frame to enlarge it.</p>
+<p class="small" style="margin-top:14px">Mockups drawn in HTML with the app's own colours and sizes, from a sample scan of a 414 GB Mac and a 187 GB home folder. Frame 3 is the same final map in every disk option, because all of them end the same way. Click a frame to enlarge it.</p>
 </section>
 
 <section class="band notes" id="notes"></section>
@@ -71,23 +86,27 @@ dialog::backdrop{background:rgba(0,0,0,.75)}
 <div>
 <h2>How A would work in the app</h2>
 <ol>
-<li><span class="k">During the first pass.</span> The map is measured against the disk's used space, which the app already reads before the scan. When a top folder finishes, it gets a column at its final width, filled with its real map. The rest is one striped "Not scanned yet" block. Its text names the folders being read and their sizes so far, once a second.</li>
-<li><span class="k">When the first pass ends.</span> One 250 ms crossfade to the normal map, sorted by size. During the second pass the map stays still; only the Frees column and the status bar fill in.</li>
-<li><span class="k">Folder scans.</span> A plain folder has no known total, so it uses option B's quiet panel. Folder scans are short, so the map arrives soon.</li>
+<li><span class="k">Step 1.</span> The scanner reads top folders one at a time. Each finished folder gets a column at its final width, measured against the disk's used space, filled with its real map. Folders under 4% share one column at the right edge. The striped block in between shows what is still to read and names the folder being read, once a second.</li>
+<li><span class="k">End of step 1.</span> One 250 ms crossfade to the normal map, sorted by size. This is the only time boxes move. During step 2 the map stays still. Sizes and Frees update once, when step 2 ends.</li>
+<li><span class="k">Folder scans.</span> With no known total, finished folders share 75% of the width, on a "scanned so far" scale that steps once each time a folder finishes. A striped column keeps the other 25%. The bar counts folders done.</li>
 </ol>
 </div>
 <div>
 <h2>Rules for every option</h2>
 <ul>
-<li>The folder list re-sorts only when a folder finishes, never on a timer.</li>
-<li>A folder's % shows only once its size is final.</li>
+<li>The folder list and the type list re-sort only when a folder finishes, never on a timer.</li>
+<li>A folder's % shows only once its size is final, and it is a % of the disk (of the folder, for a folder scan, at the end).</li>
+<li>Colours belong to file types for the whole scan.</li>
+<li>Stop (⌘.) is always one click away.</li>
 <li>The shimmer on boxes still being sized goes away.</li>
 <li>Reduce Motion: no crossfades, instant swaps.</li>
 </ul>
-<h3>Risks I see in A</h3>
+<h3>Risks in building A</h3>
 <ul>
-<li>Mid-scan, the app only has a summary of each folder, not its full tree. To draw a finished folder's real map, the scanner must hand over that folder's subtree when it finishes. This is the main build cost.</li>
-<li>About 50 GB of used space is never counted (system data, folders without access). Without Full Disk Access the gap is bigger. The striped block never reaches zero. At the end of the first pass, its label changes to "Not counted" for the moment before the crossfade.</li>
+<li>The scanner reads every folder at once today. Reading one top folder at a time (through its existing "prioritize" path) is the main change. It may make step 1 slower on fast disks; I will measure it on the full disk before and after.</li>
+<li>The scanner already keeps each folder's full tree, so drawing a finished folder needs a copy of its subtree. That copy is taken under a lock, so it must be fast enough not to stall the scan.</li>
+<li>A folder as big as Users (half the disk) shows as striped for a long time. The label names it, so the user knows why.</li>
+<li>About 50 GB of used space is never counted (system data and folders macOS keeps private; more without Full Disk Access). The striped block never reaches zero, so step 1 ends at about 88%. The status line then says how much was not counted, and why.</li>
 </ul>
 </div>
 </section>
@@ -96,26 +115,26 @@ dialog::backdrop{background:rgba(0,0,0,.75)}
 <script>
 {
 const C=[
- {id:'A',name:'Fill the known disk',rec:true,lede:'Folders join the map only when their size is final, at their final width. A grey block holds the part not scanned yet.',
-  moves:'One new column when a folder finishes; the grey block shrinks at the same moment.',
-  good:'Useful map from 5 s, and nothing ever resizes or slides.',
-  weak:'A folder the size of Users (half the disk) stays grey for 20 s or more. Column order is the order folders finished, until the final map.'},
- {id:'B',name:'Quiet panel, map at the end',lede:'The map area shows one progress bar and counts. The full map appears once, when the first pass ends.',
-  moves:'One bar and the counts, once a second. The list fills in above.',
-  good:'The calmest option and the cheapest to build.',
-  weak:'No map for about 30 s on a full disk. It reads as a loading screen, and the scan itself is less interesting to watch.'},
- {id:'C',name:'Disk bar and folder list',lede:'One wide bar fills left to right with a colour per folder, with a list that says what is done.',
-  moves:'The bar grows once a second with a short ease; rows tick to Done.',
-  good:'Reads as progress at a glance, and shows how the disk splits.',
-  weak:'Uses colours per folder, while the map uses colours per file type, so one colour means two things. It repeats the list above.'},
- {id:'D',name:'Calm live map',lede:'Today\'s live map, kept, but redrawn every 2 s with a soft crossfade instead of 4 times a second.',
-  moves:'Every box can shift every 2 s while the big folders grow.',
-  good:'Closest to today and the most detail mid-scan.',
-  weak:'Still reshuffles, only slower. With Reduce Motion it jumps every 2 s.'}
+ {id:'A',name:'Fill the known disk',rec:true,lede:'Folders join the map one at a time, at their final width. A striped block holds what is still to read.',
+  moves:'One new column when a folder finishes; the striped block shrinks at that moment. One crossfade when step 1 ends.',
+  good:'A real map from the first seconds, and nothing resizes during step 1.',
+  weak:'Needs the scanner to read one top folder at a time. A folder the size of Users stays striped for a long time.'},
+ {id:'F',name:'A, scanning one folder',lede:'The same idea for a folder with no known total. Finished folders share 75% of the width; a striped column keeps 25%.',
+  moves:'Each time a folder finishes, the columns step once to a new scale. Nothing glides.',
+  good:'Works without knowing the total, which is the usual App Store case (you pick a folder).',
+  weak:'Each step rescales every column: compare frames 1 and 2. Calmer than today, but not still.'},
+ {id:'B',name:'Quiet panel, map at the end',lede:'The map area shows one progress bar, the step, the counts and a time estimate. The full map appears once, when step 1 ends.',
+  moves:'One bar and the counts, once a second. The list above fills in when folders finish.',
+  good:'The calmest option and the cheapest to build. Works the same for a disk or a folder.',
+  weak:'Half the window is empty for about 30 s on a full disk. It reads as a loading screen.'},
+ {id:'C',name:'Disk bar',lede:'One wide bar fills from the left, a labelled segment per finished folder, on a GB scale.',
+  moves:'A new segment when a folder finishes; the reading segment grows once a second.',
+  good:'Reads as progress at a glance and shows how the disk splits, with no colour clash.',
+  weak:'Most of the map area is empty, and the bar needs a known total, so a folder scan has no good version of it.'}
 ];
-const moments=['5 s in','18 s in, first pass','Second pass, 47%'];
-document.getElementById('grid').innerHTML=C.map(c=>`<div class="col${c.rec?' rec':''}"><h2 class="name">${c.id}. ${c.name}${c.rec?'<span class="tag">Pick</span>':''}</h2><p class="lede">${c.lede}</p>${moments.map((m,i)=>`<figure><img loading="lazy" src="img/${c.id}${i+1}.jpg" alt="Option ${c.id}, ${m}"><figcaption>${m}</figcaption></figure>`).join('')}</div>`).join('');
-document.getElementById('notes').innerHTML=C.map(c=>`<div><h2>${c.id}. ${c.name}</h2><p><span class="k">What moves:</span> ${c.moves}</p><p><span class="k">Tradeoff:</span> ${c.good}</p><p class="weak"><span class="k">Weak point:</span> ${c.weak}</p></div>`).join('');
+const moments=['Early in step 1','Late in step 1','Step 2, 47%'];
+document.getElementById('grid').innerHTML=C.map(c=>`<div class="col${c.rec?' rec':''}"><h2 class="name">${c.id==='F'?'A′':c.id}. ${c.name}${c.rec?'<span class="tag">Pick</span>':''}</h2><p class="lede">${c.lede}</p>${moments.map((m,i)=>`<figure><img loading="lazy" src="img/${c.id}${i+1}.jpg" alt="Option ${c.id}, ${m}"><figcaption>${m}</figcaption></figure>`).join('')}</div>`).join('');
+document.getElementById('notes').innerHTML=C.map(c=>`<div><h2>${c.id==='F'?'A′':c.id}. ${c.name}</h2><p><span class="k">What moves:</span> ${c.moves}</p><p><span class="k">Tradeoff:</span> ${c.good}</p><p class="weak"><span class="k">Weak point:</span> ${c.weak}</p></div>`).join('');
 const dlg=document.getElementById('dlg'),big=document.getElementById('big');
 document.getElementById('grid').addEventListener('click',e=>{const t=e.target;if(t.tagName==='IMG'){big.src=t.src;big.alt=t.alt;try{dlg.showModal()}catch(err){console.error(err)}}});
 dlg.addEventListener('click',()=>dlg.close());
