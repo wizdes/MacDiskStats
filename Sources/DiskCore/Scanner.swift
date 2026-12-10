@@ -861,6 +861,7 @@ private final class Enrichment: @unchecked Sendable {
     var cancelled = false
     var failed = false
     var skipped = false
+    var changedFolders = false
     var skippedIDs: [Int32] = []
     var counted: [Int64]
     var priv: [Int64]
@@ -932,6 +933,17 @@ private final class Enrichment: @unchecked Sendable {
         flags[Int(id)].insert(.unreadable)
     }
     func noteSkip() { lock.lock(); skipped = true; lock.unlock() }
+    // A folder that vanished, was replaced or lost its permissions after step 1: its files keep their
+    // allocated sizes but lose their private (Frees) bytes, and the scan goes on.
+    func folderChanged(_ id: Int32) {
+        lock.lock(); defer { lock.unlock() }
+        changedFolders = true
+        let start = Int(tree.firstChild[Int(id)]), end = start + Int(tree.childCount[Int(id)])
+        for index in start..<end {
+            let child = Int(tree.children[index])
+            if !tree.flags[child].contains(.isDir) { priv[child] = 0 }
+        }
+    }
     func fail() { lock.lock(); failed = true; cancelled = true; lock.unlock() }
     func isCancelled() -> Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
     func result() -> (failed: Bool, cancelled: Bool) {
@@ -989,11 +1001,13 @@ private func enrichDirectory(_ id: Int32, _ s: Enrichment, _ buffer: inout [UInt
         }
         fd = openDirectory(rootFD: s.fd, components: Array(components.reversed()), allowedDevices: s.allowedDevices)
     }
-    guard fd >= 0 else { s.fail(); return }
+    // Only the root must open; any other folder that is gone or changed type is skipped.
+    func changedFolder() { if id == 0 { s.fail() } else { s.folderChanged(id) } }
+    guard fd >= 0 else { changedFolder(); return }
     defer { close(fd) }
     var directoryStat = stat()
     guard fstat(fd, &directoryStat) == 0, s.allowedDevices.contains(UInt64(directoryStat.st_dev)),
-          (t.flags[Int(id)].contains(.firmlink) || UInt64(directoryStat.st_dev) == t.device[Int(id)] && directoryStat.st_ino == t.inode[Int(id)]) else { s.fail(); return }
+          (t.flags[Int(id)].contains(.firmlink) || UInt64(directoryStat.st_dev) == t.device[Int(id)] && directoryStat.st_ino == t.inode[Int(id)]) else { changedFolder(); return }
     let start = Int(t.firstChild[Int(id)]), end = start + Int(t.childCount[Int(id)])
     var byHash: [UInt64: Int32] = [:]
     var collisions: [UInt64: [Int32]] = [:]
@@ -1025,7 +1039,7 @@ private func enrichDirectory(_ id: Int32, _ s: Enrichment, _ buffer: inout [UInt
         if s.isCancelled() { return }
         let n = buffer.withUnsafeMutableBytes { raw in getattrlistbulk(fd, &attrs, raw.baseAddress, raw.count, opts) }
         if n == 0 { break }
-        if n < 0 { s.fail(); return }
+        if n < 0 { changedFolder(); return }
         let valid = buffer.withUnsafeBytes { raw -> Bool in
             guard let base = raw.baseAddress else { return false }
             var pos = 0
@@ -1085,7 +1099,7 @@ private func enrichDirectory(_ id: Int32, _ s: Enrichment, _ buffer: inout [UInt
             }
             return true
         }
-        if !valid { if !s.isCancelled() { s.fail() }; return }
+        if !valid { if !s.isCancelled() { changedFolder() }; return }
         s.apply(pending)
         pending.removeAll(keepingCapacity: true)
     }
@@ -1123,6 +1137,7 @@ private func correctedTree(_ s: Enrichment) -> FileTree {
     let largestType = largest.map { $0 < 0 ? Int32(-1) : extIndex[Int($0)] }
     var limits = s.skipped ? t.limitations : t.limitations.filter { !$0.contains("private and clone attributes disabled") }
     if s.skipped { limits.append("some entries changed or could not be read during shared file check") }
+    if s.changedFolders { limits.append("Some folders changed during the scan; their Frees values are estimates.") }
     let unreadablePaths = t.unreadablePaths + s.skippedIDs.map { t.path(of: $0) }
     var result = FileTree(rootPath: t.rootPath, parent: t.parent, device: t.device, inode: t.inode, linkCount: t.linkCount, firstChild: first, childCount: t.childCount, countedSize: size, privateSize: priv, logicalSize: t.logicalSize, fileCount: t.fileCount, modTime: t.modTime, extensionIndex: extIndex, largestFileType: largestType, flags: s.flags, nameOffset: t.nameOffset, nameLength: t.nameLength, names: t.names, children: children, extensions: ext, unreadablePaths: unreadablePaths, limitations: limits, volumeUsedBytes: t.volumeUsedBytes, filesSeen: t.filesSeen, dirsSeen: t.dirsSeen, largestFiles: [])
     result = FileTree(rootPath: t.rootPath, parent: t.parent, device: t.device, inode: t.inode, linkCount: t.linkCount, firstChild: first, childCount: t.childCount, countedSize: size, privateSize: priv, logicalSize: t.logicalSize, fileCount: t.fileCount, modTime: t.modTime, extensionIndex: extIndex, largestFileType: largestType, flags: s.flags, nameOffset: t.nameOffset, nameLength: t.nameLength, names: t.names, children: children, extensions: ext, unreadablePaths: unreadablePaths, limitations: limits, volumeUsedBytes: t.volumeUsedBytes, filesSeen: t.filesSeen, dirsSeen: t.dirsSeen, largestFiles: result.topFiles(limit: 100))
