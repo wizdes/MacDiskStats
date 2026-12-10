@@ -30,6 +30,20 @@ import DiskCore
         verify("vanished folder adds the changed-folders limitation", tree.limitations.contains("Some folders changed during the scan; their Frees values are estimates."))
     } catch { fail("vanished folder", error) }
 
+    // C11: a file that vanishes during step 2 gets the file limitation, not the attributes text.
+    do {
+        let root = base.appendingPathComponent("vanish-file", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let gone = root.appendingPathComponent("gone.bin")
+        try Data(repeating: 1, count: 8192).write(to: gone)
+        try Data(repeating: 1, count: 8192).write(to: root.appendingPathComponent("kept.bin"))
+        let tree = try await Scanner.scan(root: root.path, options: ScanOptions(workers: 2), phase1: { _ in
+            do { try fm.removeItem(at: gone) } catch { print("FAIL corner case remove file: \(error)") }
+        })
+        verify("vanished file uses the files limitation text", tree.limitations.contains("Some files changed during the scan; their Frees values are estimates."))
+        verify("vanished file does not use the attributes text", !tree.limitations.contains { $0.contains("attributes") })
+    } catch { fail("vanished file", error) }
+
     // C2: a 1500-deep single-child chain lays out on a 512 KB thread stack.
     do {
         let root = base.appendingPathComponent("deep-chain", isDirectory: true)
@@ -61,6 +75,25 @@ import DiskCore
         }
         verify("1500-deep chain lays out on a 512 KB stack", result.boxes >= 1500)
     } catch { fail("deep chain", error) }
+
+    // C9 and C7: a root ending in slashes, and a symlink root, both scan through step 2.
+    do {
+        let dir = base.appendingPathComponent("slashes", isDirectory: true)
+        try fm.createDirectory(at: dir.appendingPathComponent("sub", isDirectory: true), withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 8192).write(to: dir.appendingPathComponent("sub/f.bin"))
+        let tree = try await Scanner.scan(root: dir.path + "//", options: ScanOptions(workers: 2))
+        verify("root ending in // scans through step 2", tree.countedSize[0] > 0)
+        verify("root ending in // is stored without a trailing slash", !tree.rootPath.hasSuffix("/"))
+    } catch { fail("trailing slash root", error) }
+    do {
+        let dir = base.appendingPathComponent("symlink-target", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 8192).write(to: dir.appendingPathComponent("f.bin"))
+        let link = base.appendingPathComponent("symlink-root")
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: dir.path)
+        let tree = try await Scanner.scan(root: link.path, options: ScanOptions(workers: 2))
+        verify("symlink root scans through step 2", tree.countedSize[0] > 0 && tree.filesSeen == 1)
+    } catch { fail("symlink root", error) }
 
     return (tests, failures)
 }

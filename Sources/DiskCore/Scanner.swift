@@ -539,7 +539,17 @@ public enum Scanner {
         return try await enrich(first, options: options, progress: phase2Progress)
     }
     private static func scanSingle(root path: String, options: ScanOptions, progress: (@Sendable (ScanProgress) -> Void)?, live: (@MainActor @Sendable (LiveScan) -> Void)?, focus: Bool) async throws -> FileTree {
-        let normalized = path == "/" ? "/" : String(path.drop(while: { $0 == "/" })).isEmpty ? path : (path.hasSuffix("/") ? String(path.dropLast()) : path)
+        // Trailing slashes go (the root keeps "/"). A root that is itself a symlink resolves to its real
+        // folder first, because the walk opens the root with O_NOFOLLOW. Parent symlinks such as /var stay.
+        var trimmed = path
+        while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
+        var normalized = trimmed
+        var link = stat()
+        if lstat(trimmed, &link) == 0, link.st_mode & S_IFMT == S_IFLNK {
+            guard let resolvedPath = realpath(trimmed, nil) else { throw ScanError.cannotOpen(trimmed, errno) }
+            normalized = String(cString: resolvedPath)
+            free(resolvedPath)
+        }
         let fd = open(normalized, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw ScanError.cannotOpen(normalized, errno) }
         var st = stat(); var fs = statfs()
@@ -1135,8 +1145,9 @@ private func correctedTree(_ s: Enrichment) -> FileTree {
         if candidate >= 0 && (largest[p] < 0 || size[Int(candidate)] > size[Int(largest[p])]) { largest[p] = candidate }
     }
     let largestType = largest.map { $0 < 0 ? Int32(-1) : extIndex[Int($0)] }
-    var limits = s.skipped ? t.limitations : t.limitations.filter { !$0.contains("private and clone attributes disabled") }
-    if s.skipped { limits.append("some entries changed or could not be read during shared file check") }
+    // Step 2 ran, so the step 1 "attributes disabled" note no longer applies, skipped entries or not.
+    var limits = t.limitations.filter { !$0.contains("private and clone attributes disabled") }
+    if s.skipped { limits.append("Some files changed during the scan; their Frees values are estimates.") }
     if s.changedFolders { limits.append("Some folders changed during the scan; their Frees values are estimates.") }
     let unreadablePaths = t.unreadablePaths + s.skippedIDs.map { t.path(of: $0) }
     var result = FileTree(rootPath: t.rootPath, parent: t.parent, device: t.device, inode: t.inode, linkCount: t.linkCount, firstChild: first, childCount: t.childCount, countedSize: size, privateSize: priv, logicalSize: t.logicalSize, fileCount: t.fileCount, modTime: t.modTime, extensionIndex: extIndex, largestFileType: largestType, flags: s.flags, nameOffset: t.nameOffset, nameLength: t.nameLength, names: t.names, children: children, extensions: ext, unreadablePaths: unreadablePaths, limitations: limits, volumeUsedBytes: t.volumeUsedBytes, filesSeen: t.filesSeen, dirsSeen: t.dirsSeen, largestFiles: [])
