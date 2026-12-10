@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Scan view mockup</title>
+<style>
+:root{--bg:#fff;--sec:#f7f7f7;--mapbg:#f2f2f4;--live:#e0e0e0;--text:#1f1f1f;--muted:#636363;--sep:#e0e0e0;--sel:#0a63d9;--track:#d1d1d1}
+*{box-sizing:border-box}
+body{margin:0;background:#3a3d44;font:13px -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;color:var(--text)}
+.win{position:relative;width:1200px;height:800px;margin:24px;background:var(--bg);border-radius:10px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.4)}
+.title{height:28px;display:flex;align-items:center;padding-left:12px;gap:8px;background:var(--bg);border-bottom:1px solid var(--sep)}
+.dot{width:12px;height:12px;border-radius:50%}
+.title b{margin-left:14px;font-size:13px;font-weight:600}
+.top{position:absolute;left:0;right:0;top:28px;height:262px;display:flex;border-bottom:1px solid var(--sep)}
+.pane{overflow:hidden}
+.tree{width:620px;border-right:1px solid var(--sep)}
+.types{flex:1}
+.hdr{height:26px;display:flex;align-items:center;font-size:11px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--sep)}
+.row{height:22px;display:flex;align-items:center}
+.c{padding:0 7px;white-space:nowrap;overflow:hidden}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}
+.fold{display:inline-block;width:16px;height:12px;border-radius:2px;background:linear-gradient(#7cc4f4,#3a9ee6);margin-right:8px;vertical-align:-1px}
+.chev{display:inline-block;width:14px;color:#888;font-size:10px}
+.sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:9px;vertical-align:-1px}
+.spin{display:inline-block;width:11px;height:11px;border-radius:50%;border:1.6px solid #c9c9c9;border-top-color:#777;vertical-align:-1px}
+.check{color:#3a9a55;font-size:11px}
+.map{position:absolute;left:0;right:0;top:290px;bottom:28px;background:var(--mapbg);overflow:hidden}
+.box{position:absolute;border-radius:2px;overflow:hidden}
+.status{position:absolute;left:0;right:0;bottom:0;height:28px;border-top:1px solid var(--sep);display:flex;align-items:center;padding:0 12px;gap:8px;font-size:11.5px;color:var(--muted);background:var(--bg)}
+.bar{width:124px;height:7px;border-radius:4px;background:var(--track);overflow:hidden;flex:none}
+.bar i{display:block;height:100%;background:var(--sel);border-radius:4px}
+.bar.ind i{width:30%;margin-left:35%;opacity:.8}
+.status .right{margin-left:auto}
+.lbl{position:absolute;font-size:11.5px;color:rgba(255,255,255,.95);text-shadow:0 1px 2px rgba(0,0,0,.35);font-weight:600;padding:5px 7px;white-space:nowrap}
+.lbl small{display:block;font-weight:500;opacity:.9}
+.rem{position:absolute;background:repeating-linear-gradient(135deg,#e9e9ec 0 10px,#e4e4e8 10px 20px);border-left:1px solid #d6d6da}
+.rem .in{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:var(--muted)}
+.rem .in .big{font-size:15px;color:#3d3d3d;font-weight:600;margin-bottom:4px}
+.quiet{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px}
+.quiet .t{font-size:17px;font-weight:600;color:#333}
+.qbar{width:420px;height:6px;border-radius:3px;background:#dcdce0;overflow:hidden}
+.qbar i{display:block;height:100%;background:var(--sel)}
+.stack{position:absolute;left:24px;right:24px;top:30px;height:44px;border-radius:6px;overflow:hidden;display:flex;background:repeating-linear-gradient(135deg,#e6e6ea 0 10px,#dfdfe4 10px 20px)}
+.stack div{height:100%;border-right:1px solid rgba(255,255,255,.7)}
+.legend{position:absolute;left:24px;right:24px;top:92px}
+.legend .row{height:26px;font-size:13px}
+.partial{opacity:.55}
+.stripe{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.25) 0 6px,transparent 6px 12px)!important}
+.note{position:absolute;right:10px;top:8px;font-size:11px;color:var(--muted);background:rgba(255,255,255,.85);padding:2px 7px;border-radius:9px}
+</style></head><body>
+<div class="win" id="win"></div>
+<script>
+const P=new URLSearchParams(location.search);const C=P.get('c')||'A';const M=+(P.get('m')||1);
+const pal=[[82,140,216],[221,115,92],[92,169,110],[211,165,69],[151,110,191],[61,161,170],[203,102,153],[129,150,67],[104,122,191],[191,127,78]];
+const other=[175,177,182];
+const T=['.app','.dylib','.mov','.db','.heic','.zip','.dmg','.car','.json','.pkg'];
+const USED=414;
+// chunk lists: [name, GB, typeIndex]
+const F={
+ Applications:{gb:48,ch:[['Xcode.app',14,0],['Docker.app',6,0],['Final Cut Pro.app',5.2,0],['Logic Pro.app',3.9,7],['Google Chrome.app',2.1,1],['Microsoft Word.app',2.4,0],['Slack.app',1.2,0],['Assets.car',4.1,7],['frameworks',5,1],['other',4.1,-1]]},
+ System:{gb:12,ch:[['dyld',5.1,1],['Assets',2,7],['Frameworks',2.4,1],['other',2.5,-1]]},
+ Library:{gb:61,ch:[['Developer',20,1],['Caches',8,3],['Audio',5.5,-1],['Application Support',9,3],['Containers',6,8],['dyld cache',8,1],['Fonts',1.4,-1],['other',3.1,-1]]},
+ private:{gb:22,ch:[['vm swapfile',8,-1],['var/db',6,3],['var/folders',5,5],['other',3,-1]]},
+ opt:{gb:9,ch:[['homebrew/Cellar',5,1],['homebrew/lib',2.5,1],['other',1.5,-1]]},
+ Users:{gb:212,ch:[['Movies',40,2],['Pictures',28,4],['Library/Containers',25,3],['Downloads',20,5],['Installers',18,6],['Projects',22,8],['Apps',15,0],['node_modules',12,1],['Messages',10,4],['Music',8,9],['other',14,-1]]},
+};
+// moments: per folder bytes so far and done flag; order = completion order
+const S={
+1:{t:'0:05',files:'412,118',dirs:'38,204',counted:87,done:['Applications','System'],part:{Library:18,Users:9},wait:['private','opt'],now:'Library'},
+2:{t:'0:18',files:'2,310,640',dirs:'301,877',counted:273,done:['Applications','System','Library','private','opt'],part:{Users:121},wait:[],now:'Users'},
+3:{t:'0:43',files:'3,620,412',dirs:'468,930',counted:364,done:['Applications','System','Library','private','opt','Users'],part:{},wait:[],now:null,frees:47}
+}[M];
+const rgb=(c,a=1)=>`rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const mix=(c,f,w)=>c.map((v,i)=>Math.round(v+(w[i]-v)*f));
+function cushion(c){const hi=mix(c,.25,[255,255,255]),sh=mix(c,.28,[0,0,0]);return `radial-gradient(ellipse 75% 75% at 42% 38%, ${rgb(hi)} 0%, ${rgb(c)} 45%, ${rgb(sh)} 100%)`}
+function colorOf(t){return t<0?other:pal[t]}
+// squarified treemap
+function squarify(items,x,y,w,h){const out=[];items=items.filter(i=>i.v>0).sort((a,b)=>b.v-a.v);let total=items.reduce((s,i)=>s+i.v,0);
+ function worst(row,len,scale){const s=row.reduce((a,b)=>a+b.v,0)*scale;let mx=0;for(const r of row){const a=r.v*scale;const q=Math.max(len*len*a/(s*s),(s*s)/(len*len*a));mx=Math.max(mx,q)}return mx}
+ while(items.length){const scale=(w*h)/total;const len=Math.min(w,h);let row=[items[0]];let i=1;
+  while(i<items.length&&worst([...row,items[i]],len,scale)<=worst(row,len,scale)){row.push(items[i]);i++}
+  const rs=row.reduce((a,b)=>a+b.v,0);const thick=rs*scale/len;let off=0;
+  for(const r of row){const l=r.v*scale/thick;if(w>=h)out.push({...r,x:x,y:y+off,w:thick,h:l});else out.push({...r,x:x+off,y:y,w:l,h:thick});off+=l}
+  if(w>=h){x+=thick;w-=thick}else{y+=thick;h-=thick}
+  items=items.slice(i);total-=rs}
+ return out}
+function box(p,r,bg,cls=''){const d=document.createElement('div');d.className='box '+cls;Object.assign(d.style,{left:r.x+'px',top:r.y+'px',width:Math.max(0,r.w-1)+'px',height:Math.max(0,r.h-1)+'px',background:bg});p.appendChild(d);return d}
+function drawFolder(p,name,rect,frac=1,cls=''){
+ const ch=F[name].ch.map(c=>({n:c[0],v:c[1]*frac,t:c[2]}));
+ for(const r of squarify(ch,rect.x,rect.y,rect.w,rect.h)) box(p,r,cushion(colorOf(r.t)),cls);
+ const o=document.createElement('div');o.style.cssText=`position:absolute;left:${rect.x}px;top:${rect.y}px;width:${rect.w-1}px;height:${rect.h-1}px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)`;p.appendChild(o)}
+function finalMap(p,W,H){const items=Object.keys(F).map(k=>({n:k,v:F[k].gb}));for(const r of squarify(items,0,0,W,H))drawFolder(p,r.n,r)}
+function fmt(g){return g>=100?g.toFixed(0)+' GB':g.toFixed(1)+' GB'}
+const win=document.getElementById('win');
+const folderColor={Users:0,Library:1,Applications:2,private:3,System:4,opt:5};
+function sizeOf(n){if(S.done.includes(n))return F[n].gb;return S.part[n]||0}
+// ---- top panes
+function topPanes(){const live=Object.keys(F).filter(n=>sizeOf(n)>0||S.wait.includes(n));
+ // sort: finished folders sorted by size; in-progress keep place (C,A,B) => we sort by size only at done events
+ let rows;
+ if(C==='D') rows=live.sort((a,b)=>sizeOf(b)-sizeOf(a));
+ else {const d=S.done.slice().sort((a,b)=>F[b].gb-F[a].gb);rows=[...d,...Object.keys(S.part),...S.wait]}
+ const tot=S.counted;
+ let h=`<div class="pane tree"><div class="hdr"><div class="c" style="width:330px;padding-left:29px">Name</div><div class="c num" style="width:104px">Size</div><div class="c num" style="width:96px">Frees</div><div class="c num" style="width:60px">%</div></div>`;
+ for(const n of rows){const s=sizeOf(n);const done=S.done.includes(n);const waiting=S.wait.includes(n);
+  let size=waiting?'<span class="muted">Waiting</span>':(done?fmt(s):`<span class="muted">${fmt(s)}</span> <span class="spin"></span>`);
+  let frees;if(M<3)frees='<span class="muted">—</span>';else frees=(['Applications','System','opt'].includes(n)?fmt(F[n].gb*0.97):'<span class="spin"></span>');
+  const pct=done&&!waiting?(100*s/(C==='A'?USED:tot)).toFixed(1)+'%':'';
+  h+=`<div class="row"><div class="c" style="width:330px"><span class="chev">›</span><span class="fold"></span>${n}</div><div class="c num" style="width:104px">${size}</div><div class="c num" style="width:96px">${frees}</div><div class="c num" style="width:60px">${pct}</div></div>`}
+ h+='</div>';
+ // types
+ const typeTot={};for(const n of Object.keys(F)){const s=sizeOf(n);if(!s)continue;const fr=s/F[n].gb;for(const c of F[n].ch){const k=c[2];typeTot[k]=(typeTot[k]||0)+c[1]*fr}}
+ const tl=Object.entries(typeTot).sort((a,b)=>b[1]-a[1]).slice(0,10);
+ h+=`<div class="pane types"><div class="hdr"><div class="c" style="width:190px;padding-left:29px">Type</div><div class="c num" style="width:112px">Size</div><div class="c num" style="width:68px">%</div></div>`;
+ for(const [k,v] of tl){const t=+k;h+=`<div class="row"><div class="c" style="width:190px;padding-left:12px"><span class="sw" style="background:${rgb(colorOf(t))}"></span>${t<0?'Other':T[t]}</div><div class="c num" style="width:112px">${fmt(v)}</div><div class="c num" style="width:68px">${(100*v/tot).toFixed(1)}%</div></div>`}
+ h+='</div>';return h}
+function status(){if(M<3&&C==='B')return `<span>${S.t} elapsed</span>`;if(M<3)return `<div class="bar"><i style="width:${(100*S.counted/USED).toFixed(0)}%"></i></div><span>Scanning Macintosh HD · ${fmt(S.counted)} of about ${USED} GB · ${S.files} files</span><span class="right">${S.t}</span>`;
+ return `<div class="bar"><i style="width:${S.frees}%"></i></div><span>Checking shared files for the Frees column… ${S.frees}%</span><span class="right">${fmt(364)} counted · 50 GB not counted · ${S.t}</span>`}
+win.innerHTML=`<div class="title"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><b>MacDiskStats — Macintosh HD</b></div><div class="top">${topPanes()}</div><div class="map" id="map"></div><div class="status">${status()}</div>`;
+const map=document.getElementById('map');const W=1200,H=800-290-28;
+if(M===3){finalMap(map,W,H)}
+else if(C==='A'){ // fixed denominator strips
+ let x=0;for(const n of S.done){const w=W*F[n].gb/USED;drawFolder(map,n,{x,y:0,w:w-3,h:H});
+  const l=document.createElement('div');l.className='lbl';l.style.left=x+'px';l.style.top='0px';if(w>70){l.innerHTML=`${n}<small>${fmt(F[n].gb)}</small>`}else{l.style.writingMode='vertical-rl';l.style.transform='rotate(180deg)';l.style.bottom='0';l.style.top='auto';l.style.padding='7px 4px';l.innerHTML=`${n} · ${fmt(F[n].gb)}`}map.appendChild(l);x+=w}
+ const r=document.createElement('div');r.className='rem';Object.assign(r.style,{left:x+'px',top:0,width:(W-x)+'px',height:H+'px'});
+ const left=USED-S.counted;const parts=Object.entries(S.part).map(([k,v])=>`${k} ${fmt(v)} so far`).join(' · ');
+ r.innerHTML=`<div class="in"><div class="big">Not scanned yet · about ${fmt(left)}</div><div>Reading ${parts}</div></div>`;map.appendChild(r)}
+else if(C==='B'){ map.innerHTML=`<div class="quiet"><div class="t">Scanning Macintosh HD</div><div class="qbar"><i style="width:${(100*S.counted/USED).toFixed(1)}%"></i></div><div class="muted">${fmt(S.counted)} of about ${USED} GB · ${S.files} files · ${S.dirs} folders</div><div class="muted" style="font-size:11.5px">The map appears when sizes are final.</div></div>`}
+else if(C==='C'){const st=document.createElement('div');st.className='stack';
+ const order=[...S.done,...Object.keys(S.part)];
+ for(const n of order){const d=document.createElement('div');const s=sizeOf(n);d.style.width=(100*s/USED)+'%';d.style.background=cushion(pal[folderColor[n]]);if(!S.done.includes(n)){d.className='stripe';d.style.opacity=.75;d.style.borderRight='2px dashed #fff'}st.appendChild(d)}
+ map.appendChild(st);
+ let lg='<div class="legend">';const all=[...S.done.slice().sort((a,b)=>F[b].gb-F[a].gb),...Object.keys(S.part),...S.wait];
+ for(const n of all){const done=S.done.includes(n),w=S.wait.includes(n);lg+=`<div class="row"><span class="sw" style="background:${rgb(pal[folderColor[n]])};${done?'':'opacity:.55'}"></span><span style="width:200px">${n}</span><span class="num" style="width:110px">${w?'':fmt(sizeOf(n))}</span><span class="muted" style="margin-left:24px">${done?'<span class="check">✓</span> Done':w?'Waiting':'<span class="spin"></span> Reading…'}</span></div>`}
+ lg+=`<div class="row muted" style="margin-top:8px"><span class="sw" style="background:repeating-linear-gradient(135deg,#e6e6ea 0 3px,#d4d4da 3px 6px)"></span>Not scanned yet · about ${fmt(USED-S.counted)} of ${USED} GB used on disk</div></div>`;
+ map.innerHTML+=lg}
+else if(C==='D'){ const items=Object.keys(F).filter(n=>sizeOf(n)>0).map(n=>({n,v:sizeOf(n)}));
+ for(const r of squarify(items,0,0,W,H)){drawFolder(map,r.n,r,sizeOf(r.n)/F[r.n].gb,S.done.includes(r.n)?'':'partial')}
+ const no=document.createElement('div');no.className='note';no.textContent='redrawn every 2 s with a 300 ms crossfade';map.appendChild(no)}
+</script></body></html>

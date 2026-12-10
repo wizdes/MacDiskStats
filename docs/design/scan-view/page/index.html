@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scan view options</title>
+<meta name="claude:search" content="Four design options for the scanning view of a Mac disk space map app, shown side by side at three moments of a scan. Each option has its tradeoff and weak point, and one is recommended. Like a design review board for a WinDirStat-style treemap.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE work: a design review board, calm and exact
+   IDEA a contact sheet: each concept is a film strip of three frames from one scan
+   PICTURE the 4 x 3 grid of real rendered windows
+   COLOUR white ground, ink, the app's own map blue as the accent, coral for weak points
+   TYPE Inter Tight for heads + Inter for text
+   LAYOUT question and pick across the top, the grid full width, notes under each column; stacks under 900px */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141518);--ink:light-dark(#16181c,#eceef2);--mute:light-dark(#5c6270,#a3a9b6);--rule:light-dark(#e3e5ea,#2b2e35);--panel:light-dark(#f4f6f9,#1c1e23);--acc:light-dark(#2f6fcf,#6ea2ef);--weak:light-dark(#b8452f,#f08a74)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,-apple-system,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,3.5vw,52px) max(4vw,16px)}
+h1{font:700 clamp(30px,4vw,46px)/1.05 "Inter Tight",Inter,sans-serif;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;max-width:24ch}
+h2{font:700 22px/1.15 "Inter Tight",Inter,sans-serif;margin:0 0 6px}
+h3{font:600 16px/1.3 Inter,sans-serif;margin:18px 0 4px}
+.top{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:32px;align-items:start;border-bottom:1px solid var(--rule)}
+.ask{font-size:18px;max-width:60ch;margin:0}
+.pick{background:var(--panel);border-left:4px solid var(--acc);padding:18px 20px;border-radius:6px}
+.pick b{color:var(--acc)}
+.pick ol{margin:8px 0 0;padding-left:20px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
+.col{display:flex;flex-direction:column;gap:10px}
+.col.rec .name{color:var(--acc)}
+.tag{display:inline-block;font-size:13px;font-weight:600;color:#fff;background:var(--acc);border-radius:10px;padding:1px 9px;margin-left:6px;vertical-align:3px}
+.lede{color:var(--mute);font-size:15px;margin:0 0 6px;min-height:4.6em}
+figure{margin:0}
+figure img{width:100%;display:block;border-radius:6px;border:1px solid var(--rule);cursor:zoom-in}
+figcaption{font-size:13px;color:var(--mute);margin-top:3px}
+.notes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;border-top:1px solid var(--rule)}
+.notes p{margin:4px 0;font-size:15px}
+.k{font-weight:600}
+.weak .k{color:var(--weak)}
+.spec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;border-top:1px solid var(--rule)}
+.spec ol,.spec ul{padding-left:20px;margin:6px 0}
+.spec li{margin:6px 0}
+.small{font-size:13px;color:var(--mute)}
+dialog{border:0;padding:0;background:transparent;max-width:96vw}
+dialog img{max-width:96vw;max-height:92vh;display:block;border-radius:8px}
+dialog::backdrop{background:rgba(0,0,0,.75)}
+@media(max-width:900px){.top,.spec{grid-template-columns:minmax(0,1fr)}.grid,.notes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.grid,.notes{grid-template-columns:minmax(0,1fr)}.lede{min-height:0}}
+</style></head><body>
+<section class="band top">
+<div>
+<h1>Which scanning view should MacDiskStats ship?</h1>
+<p class="ask">Today the map shows one column per folder, and every column changes width 4 times a second while the scan runs. You asked for a calmer view with less movement. Here are 4 options, each shown at 5 seconds, at 18 seconds, and during the second pass that checks shared files.</p>
+</div>
+<div class="pick">
+<p style="margin:0"><b>My pick: A, "Fill the known disk".</b> The map is useful from the first seconds, and a box never moves or changes size once it is drawn.</p>
+<ol>
+<li>Reply with a letter (or "A, but…").</li>
+<li>I build that one in the app and compare it to these frames.</li>
+<li>You see it on the next milestone page.</li>
+</ol>
+</div>
+</section>
+
+<section class="band">
+<div class="grid" id="grid"></div>
+<p class="small" style="margin-top:14px">Mockups drawn in HTML with the app's own colours and sizes, from a sample scan of a 414 GB Mac. Click a frame to enlarge it.</p>
+</section>
+
+<section class="band notes" id="notes"></section>
+
+<section class="band spec">
+<div>
+<h2>How A would work in the app</h2>
+<ol>
+<li><span class="k">During the first pass.</span> The map is measured against the disk's used space, which the app already reads before the scan. When a top folder finishes, it gets a column at its final width, filled with its real map. The rest is one striped "Not scanned yet" block. Its text names the folders being read and their sizes so far, once a second.</li>
+<li><span class="k">When the first pass ends.</span> One 250 ms crossfade to the normal map, sorted by size. During the second pass the map stays still; only the Frees column and the status bar fill in.</li>
+<li><span class="k">Folder scans.</span> A plain folder has no known total, so it uses option B's quiet panel. Folder scans are short, so the map arrives soon.</li>
+</ol>
+</div>
+<div>
+<h2>Rules for every option</h2>
+<ul>
+<li>The folder list re-sorts only when a folder finishes, never on a timer.</li>
+<li>A folder's % shows only once its size is final.</li>
+<li>The shimmer on boxes still being sized goes away.</li>
+<li>Reduce Motion: no crossfades, instant swaps.</li>
+</ul>
+<h3>Risks I see in A</h3>
+<ul>
+<li>Mid-scan, the app only has a summary of each folder, not its full tree. To draw a finished folder's real map, the scanner must hand over that folder's subtree when it finishes. This is the main build cost.</li>
+<li>About 50 GB of used space is never counted (system data, folders without access). Without Full Disk Access the gap is bigger. The striped block never reaches zero. At the end of the first pass, its label changes to "Not counted" for the moment before the crossfade.</li>
+</ul>
+</div>
+</section>
+
+<dialog id="dlg"><img id="big" alt=""></dialog>
+<script>
+{
+const C=[
+ {id:'A',name:'Fill the known disk',rec:true,lede:'Folders join the map only when their size is final, at their final width. A grey block holds the part not scanned yet.',
+  moves:'One new column when a folder finishes; the grey block shrinks at the same moment.',
+  good:'Useful map from 5 s, and nothing ever resizes or slides.',
+  weak:'A folder the size of Users (half the disk) stays grey for 20 s or more. Column order is the order folders finished, until the final map.'},
+ {id:'B',name:'Quiet panel, map at the end',lede:'The map area shows one progress bar and counts. The full map appears once, when the first pass ends.',
+  moves:'One bar and the counts, once a second. The list fills in above.',
+  good:'The calmest option and the cheapest to build.',
+  weak:'No map for about 30 s on a full disk. It reads as a loading screen, and the scan itself is less interesting to watch.'},
+ {id:'C',name:'Disk bar and folder list',lede:'One wide bar fills left to right with a colour per folder, with a list that says what is done.',
+  moves:'The bar grows once a second with a short ease; rows tick to Done.',
+  good:'Reads as progress at a glance, and shows how the disk splits.',
+  weak:'Uses colours per folder, while the map uses colours per file type, so one colour means two things. It repeats the list above.'},
+ {id:'D',name:'Calm live map',lede:'Today\'s live map, kept, but redrawn every 2 s with a soft crossfade instead of 4 times a second.',
+  moves:'Every box can shift every 2 s while the big folders grow.',
+  good:'Closest to today and the most detail mid-scan.',
+  weak:'Still reshuffles, only slower. With Reduce Motion it jumps every 2 s.'}
+];
+const moments=['5 s in','18 s in, first pass','Second pass, 47%'];
+document.getElementById('grid').innerHTML=C.map(c=>`<div class="col${c.rec?' rec':''}"><h2 class="name">${c.id}. ${c.name}${c.rec?'<span class="tag">Pick</span>':''}</h2><p class="lede">${c.lede}</p>${moments.map((m,i)=>`<figure><img loading="lazy" src="img/${c.id}${i+1}.jpg" alt="Option ${c.id}, ${m}"><figcaption>${m}</figcaption></figure>`).join('')}</div>`).join('');
+document.getElementById('notes').innerHTML=C.map(c=>`<div><h2>${c.id}. ${c.name}</h2><p><span class="k">What moves:</span> ${c.moves}</p><p><span class="k">Tradeoff:</span> ${c.good}</p><p class="weak"><span class="k">Weak point:</span> ${c.weak}</p></div>`).join('');
+const dlg=document.getElementById('dlg'),big=document.getElementById('big');
+document.getElementById('grid').addEventListener('click',e=>{const t=e.target;if(t.tagName==='IMG'){big.src=t.src;big.alt=t.alt;try{dlg.showModal()}catch(err){console.error(err)}}});
+dlg.addEventListener('click',()=>dlg.close());
+}
+</script>
+</body></html>
