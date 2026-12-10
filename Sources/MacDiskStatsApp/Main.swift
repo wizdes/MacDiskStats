@@ -328,7 +328,9 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         // Saved App Store grants that are not volume roots, listed after the volumes (empty outside STORE).
         let volumePathSet = Set(volumes.map(\.path))
         let grantFolders = FolderAccess.shared.grantedPaths
-            .filter { !volumePathSet.contains($0) && FileManager.default.fileExists(atPath: $0) }
+            // No fileExists check here: in the sandbox it fails until the bookmark is resolved. Scanning a row calls
+            // FolderAccess.begin, which resolves the bookmark (following a moved folder) or reports the failure.
+            .filter { !volumePathSet.contains($0) }
             .map { URL(fileURLWithPath: $0, isDirectory: true) }
         let entries = volumes + grantFolders
         let sheetSize = NSSize(width: Tokens.sheetSize.width, height: Tokens.sheetHeight(rows: entries.count))
@@ -595,7 +597,11 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         button.frame.origin = NSPoint(x: max(0, (area.width - button.frame.width) / 2), y: bottom)
     }
     private func startScan(_ path: String) {
-        if !FolderAccess.shared.begin(path) { requestAccess(for: path); return }
+        if !FolderAccess.shared.begin(path) {
+            if reaskedPaths.insert(path).inserted { requestAccess(for: path) }
+            else { showError("Could not open \(path). macOS did not grant access to it."); updateEmptyState() }
+            return
+        }
         scanTask?.cancel(); renderWork?.cancel(); pendingRender = nil; renderVersion += 1; scanVersion += 1
         emptyStateView?.isHidden = true
         topIDs = []; scanStoppedText = false
@@ -763,7 +769,9 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if measureLive { print(String(format: "measure live drop live handle %.1f ms", Date().timeIntervalSince(publishStarted) * 1000)) }
         #endif
         if !final { mapView.crossfadeToFinal() }
-        tree = result; checkingSharedFiles = !final; sharedFilesChecked = final; isScanning = !final
+        tree = result; checkingSharedFiles = !final; isScanning = !final
+        // Frees counts only when step 2 measured private sizes; the readdir fallback or disabled attributes leave them unmeasured.
+        sharedFilesChecked = final && !result.limitations.contains { $0.contains("private and clone") }
         if final { endScanActivity() }
         if final { progress.stopAnimation(nil); progress.isHidden = true; showScanControls(false) }
         else { progress.isIndeterminate = false; progress.doubleValue = 0; progress.isHidden = false }
@@ -926,7 +934,9 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             let total = topFolderCount, done = finished.count
             progress.isIndeterminate = false
             progress.doubleValue = total > 0 ? min(100, 100 * Double(done) / Double(total)) : 0
-            status.stringValue = "Step 1 of 2 · Reading folders · \(done) of \(total) folders done · \(format(frame.countedBytes)) · \(frame.filesSeen.formatted()) files"
+            status.stringValue = total == 0
+                ? "Step 1 of 2 · Reading files · \(format(frame.countedBytes)) · \(frame.filesSeen.formatted()) files"
+                : "Step 1 of 2 · Reading folders · \(done) of \(total) folders done · \(format(frame.countedBytes)) · \(frame.filesSeen.formatted()) files"
         }
         if changed {
             let outlineStarted = Date()
@@ -1773,7 +1783,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             }
             return
         }
-        if let snapshotPath {
+        // A plain --snapshot shows the finished scan (after step 2); --snapshot-at-seconds keeps its mid-scan moment.
+        if let snapshotPath, snapshotAtSeconds != nil || !isScanning {
             self.snapshotPath = nil
             DebugSnapshot.capture(window: window, path: snapshotPath, size: snapshotMinWidth ? NSSize(width: Tokens.minWindowWidth, height: Tokens.windowSize.height) : nil)
         }

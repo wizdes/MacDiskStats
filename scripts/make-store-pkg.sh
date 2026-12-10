@@ -23,6 +23,7 @@ if [[ "$identities" != *"$id"* ]]; then
 fi
 # The product requirements keep the arm64-only, macOS 15 app off other Macs (ITMS-90869).
 requirements="$(cd "$(dirname "$0")/.." && pwd)/Resources/store-requirements.plist"
+mkdir -p "$(dirname "$out")"
 productbuild --product "$requirements" --component "$app" /Applications --sign "$id" "$out"
 echo "PASS: built $out"
 echo 'Not uploaded. To upload later, run:'

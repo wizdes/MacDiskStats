@@ -57,7 +57,7 @@ MDS_STORE_INSTALLER_ID="3rd Party Mac Developer Installer: Yi Li (8Q5V8XK85Y)" \
 scripts/make-store-pkg.sh build/store/FullDiskStats.app builds/FullDiskStats-1.2.0.pkg
 ```
 - `build.sh store` stops with a clear message if `MDS_TEAM_ID` or the profile is missing.
-- `check-store-build.sh` must end with 0 failed. Its launch test opens the app for a few seconds and quits it.
+- `check-store-build.sh` must end with 0 failed. On an Apple Distribution build it skips the launch test, because such a build may not open on your Mac. To try the app itself, run `scripts/build.sh store` once without `MDS_STORE_SIGN_ID` and open that copy, or install the build from TestFlight.
 - Each later upload needs a higher `MDS_BUILD_NUMBER` (2, 3, …). The version stays `1.2.0` until you change it in `scripts/build.sh`.
 
 ## 7. Validate and upload

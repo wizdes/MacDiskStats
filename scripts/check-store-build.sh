@@ -177,6 +177,13 @@ else
   pass 'binary has no --e2e or DebugSnapshot strings'
 fi
 
+# A distribution-signed build may not launch locally (Apple TN3161); test-launch the ad-hoc or development build instead.
+if codesign -dvv "$app" 2>&1 | grep -q 'Authority=Apple Distribution'; then
+  echo "SKIP-LAUNCH: Apple Distribution signature; launch-test the ad-hoc store build (scripts/build.sh store with no MDS_STORE_SIGN_ID) or use TestFlight"
+  printf '%s passed, %s failed\n' "$pass_count" "$fail_count"
+  if (( fail_count > 0 )); then exit 1; fi
+  exit 0
+fi
 # Launch smoke test: start it in the background, wait up to 5 s for a new process of this binary,
 # then quit only that PID. Processes that were already running are never touched.
 binary_pids() {
