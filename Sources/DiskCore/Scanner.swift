@@ -642,8 +642,25 @@ public enum Scanner {
 private func openDirectory(rootFD: Int32, components: [DirectoryPart], allowedDevices: Set<UInt64>) -> Int32 {
     var current = dup(rootFD)
     guard current >= 0 else { return -1 }
-    for component in components {
-        let name = component.bytes.map { CChar(bitPattern: $0) } + [0]
+    // Components go in runs: each run is one relative path that stays under PATH_MAX, so a deep folder
+    // costs about one openat per run instead of one per level. Every run's last folder is checked for
+    // its device and identity (firmlinks excepted), so a replaced or moved intermediate folder still fails.
+    let limit = Int(PATH_MAX) - 1
+    var index = 0
+    while index < components.count {
+        var end = index, length = 0
+        while end < components.count {
+            let added = components[end].bytes.count + (end > index ? 1 : 0)
+            if end > index && length + added > limit { break }
+            length += added; end += 1
+        }
+        var pathBytes: [UInt8] = []
+        pathBytes.reserveCapacity(length + 1)
+        for position in index..<end {
+            if position > index { pathBytes.append(47) }
+            pathBytes.append(contentsOf: components[position].bytes)
+        }
+        let name = pathBytes.map { CChar(bitPattern: $0) } + [0]
         let next = name.withUnsafeBufferPointer { openat(current, $0.baseAddress!, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
         let openError = errno
         close(current)
@@ -651,8 +668,10 @@ private func openDirectory(rootFD: Int32, components: [DirectoryPart], allowedDe
         var st = stat()
         guard fstat(next, &st) == 0 else { let code = errno; close(next); errno = code; return -1 }
         guard allowedDevices.contains(UInt64(st.st_dev)) else { close(next); errno = EXDEV; return -1 }
-        guard component.firmlink || UInt64(st.st_dev) == component.key.device && st.st_ino == component.key.inode else { close(next); errno = ESTALE; return -1 }
+        let last = components[end - 1]
+        guard last.firmlink || UInt64(st.st_dev) == last.key.device && st.st_ino == last.key.inode else { close(next); errno = ESTALE; return -1 }
         current = next
+        index = end
     }
     return current
 }
@@ -888,14 +907,15 @@ private func buildFolderTree(_ rows: FolderRows, typeOrder: [String]) -> FileTre
     return make(unreadable, draft.topFiles(limit: 100))
 }
 private final class Enrichment: @unchecked Sendable {
-    struct Update { let id: Int32; let size: Int64; let privateBytes: Int64; let flags: NodeFlags }
+    struct Update { let id: Int32; let size: Int64; let privateBytes: Int64; let flags: NodeFlags; let link: Link? }
+    // A file with several hard links or a clone id. Owners are settled in settleLinks, after every folder is read.
+    struct Link { let id: Int32; let device: UInt64; let inode: UInt64; let cloneID: UInt64; let privateBytes: Int64; let hardlink: Bool; let clone: Bool }
     let tree: FileTree
     let fd: Int32
     let options: ScanOptions
     let allowedDevices: Set<UInt64>
     let directories: [Int32]
-    let clones = Shards()
-    let links = Shards()
+    var linkRecords: [Link] = []
     let lock = NSLock()
     var nextDirectory = 0
     var completedDirectories = 0
@@ -945,27 +965,21 @@ private final class Enrichment: @unchecked Sendable {
         let oldFlags = tree.flags[i]
         guard !oldFlags.contains(.isDir) else { return nil }
         guard device == tree.device[i], inode == tree.inode[i] else { skip(id); return nil }
-        var size = max(0, allocated)
-        var privateSize = max(0, privateBytes)
-        var shared = false
+        let size = max(0, allocated), privateSize = max(0, privateBytes)
         let hardlink = linkCount > 1 && !oldFlags.contains(.symlink)
-        let duplicateLink = hardlink && !links.insert(Key(device: device, inode: inode))
-        if !oldFlags.contains(.symlink) && refs > 1 && cloneID != 0 && !duplicateLink {
-            if !clones.insert(Key(device: device, inode: cloneID)) { size = privateSize; shared = true }
-        }
-        if hardlink { privateSize = 0 }
-        if duplicateLink { size = 0 }
+        let clone = !oldFlags.contains(.symlink) && refs > 1 && cloneID != 0
         let sharedMask = NodeFlags.hardlink.rawValue | NodeFlags.hardlinkDup.rawValue | NodeFlags.cloneShared.rawValue
-        var newFlags = oldFlags.rawValue & ~sharedMask
-        if hardlink { newFlags |= duplicateLink ? NodeFlags.hardlinkDup.rawValue : NodeFlags.hardlink.rawValue }
-        if shared { newFlags |= NodeFlags.cloneShared.rawValue }
-        return Update(id: id, size: size, privateBytes: privateSize, flags: NodeFlags(rawValue: newFlags))
+        let newFlags = oldFlags.rawValue & ~sharedMask
+        var link: Link?
+        if hardlink || clone { link = Link(id: id, device: device, inode: inode, cloneID: cloneID, privateBytes: privateSize, hardlink: hardlink, clone: clone) }
+        return Update(id: id, size: size, privateBytes: privateSize, flags: NodeFlags(rawValue: newFlags), link: link)
     }
     func apply(_ updates: [Update]) {
         lock.lock()
         for update in updates {
             let i = Int(update.id)
             counted[i] = update.size; priv[i] = update.privateBytes; flags[i] = update.flags
+            if let link = update.link { linkRecords.append(link) }
         }
         lock.unlock()
     }
@@ -1150,9 +1164,49 @@ private func enrichDirectory(_ id: Int32, _ s: Enrichment, _ buffer: inout [UInt
     for bucket in collisions.values { for child in bucket { s.skip(child) } }
 }
 
+// Among the records sharing an inode (or a clone id), the smallest full path (byte order) owns the bytes.
+// Every folder has been read by now, so the choice does not depend on which worker read first.
+private func smallestPath(_ members: [Int], _ records: [Enrichment.Link], _ t: FileTree) -> Int {
+    if members.count == 1 { return members[0] }
+    var best = members[0], bestPath = t.pathBytes(of: records[best].id)
+    for member in members.dropFirst() {
+        let path = t.pathBytes(of: records[member].id)
+        if path.lexicographicallyPrecedes(bestPath) { best = member; bestPath = path }
+    }
+    return best
+}
+
+private func settleLinks(_ s: Enrichment, _ t: FileTree, size: inout [Int64], priv: inout [Int64], flags: inout [NodeFlags]) {
+    let records = s.linkRecords
+    var hardGroups: [Key: [Int]] = [:]
+    for (r, link) in records.enumerated() where link.hardlink { hardGroups[Key(device: link.device, inode: link.inode), default: []].append(r) }
+    var duplicate = [Bool](repeating: false, count: records.count)
+    for members in hardGroups.values {
+        let owner = smallestPath(members, records, t)
+        for r in members {
+            let id = Int(records[r].id)
+            priv[id] = 0
+            if r == owner { flags[id].insert(.hardlink) }
+            else { size[id] = 0; duplicate[r] = true; flags[id].insert(.hardlinkDup) }
+        }
+    }
+    var cloneGroups: [Key: [Int]] = [:]
+    for (r, link) in records.enumerated() where link.clone && !duplicate[r] { cloneGroups[Key(device: link.device, inode: link.cloneID), default: []].append(r) }
+    for members in cloneGroups.values where members.count > 1 {
+        let owner = smallestPath(members, records, t)
+        for r in members where r != owner {
+            let id = Int(records[r].id)
+            size[id] = records[r].privateBytes
+            flags[id].insert(.cloneShared)
+        }
+    }
+}
+
 private func correctedTree(_ s: Enrichment) -> FileTree {
     let t = s.tree, n = t.parent.count
     var size = s.counted, priv = s.priv
+    var flags = s.flags
+    settleLinks(s, t, size: &size, priv: &priv, flags: &flags)
     for i in 0..<n where t.flags[i].contains(.isDir) { size[i] = 0; priv[i] = 0 }
     for i in stride(from: n - 1, through: 1, by: -1) {
         let p = Int(t.parent[i]); size[p] += size[i]; priv[p] += priv[i]
@@ -1183,7 +1237,7 @@ private func correctedTree(_ s: Enrichment) -> FileTree {
     if s.skipped { limits.append("Some files changed during the scan; their Frees values are estimates.") }
     if s.changedFolders { limits.append("Some folders changed during the scan; their Frees values are estimates.") }
     let unreadablePaths = t.unreadablePaths + s.skippedIDs.map { t.path(of: $0) }
-    var result = FileTree(rootPath: t.rootPath, parent: t.parent, device: t.device, inode: t.inode, linkCount: t.linkCount, firstChild: first, childCount: t.childCount, countedSize: size, privateSize: priv, logicalSize: t.logicalSize, fileCount: t.fileCount, modTime: t.modTime, extensionIndex: extIndex, largestFileType: largestType, flags: s.flags, nameOffset: t.nameOffset, nameLength: t.nameLength, names: t.names, children: children, extensions: ext, unreadablePaths: unreadablePaths, limitations: limits, volumeUsedBytes: t.volumeUsedBytes, filesSeen: t.filesSeen, dirsSeen: t.dirsSeen, largestFiles: [])
-    result = FileTree(rootPath: t.rootPath, parent: t.parent, device: t.device, inode: t.inode, linkCount: t.linkCount, firstChild: first, childCount: t.childCount, countedSize: size, privateSize: priv, logicalSize: t.logicalSize, fileCount: t.fileCount, modTime: t.modTime, extensionIndex: extIndex, largestFileType: largestType, flags: s.flags, nameOffset: t.nameOffset, nameLength: t.nameLength, names: t.names, children: children, extensions: ext, unreadablePaths: unreadablePaths, limitations: limits, volumeUsedBytes: t.volumeUsedBytes, filesSeen: t.filesSeen, dirsSeen: t.dirsSeen, largestFiles: result.topFiles(limit: 100))
+    var result = FileTree(rootPath: t.rootPath, parent: t.parent, device: t.device, inode: t.inode, linkCount: t.linkCount, firstChild: first, childCount: t.childCount, countedSize: size, privateSize: priv, logicalSize: t.logicalSize, fileCount: t.fileCount, modTime: t.modTime, extensionIndex: extIndex, largestFileType: largestType, flags: flags, nameOffset: t.nameOffset, nameLength: t.nameLength, names: t.names, children: children, extensions: ext, unreadablePaths: unreadablePaths, limitations: limits, volumeUsedBytes: t.volumeUsedBytes, filesSeen: t.filesSeen, dirsSeen: t.dirsSeen, largestFiles: [])
+    result = FileTree(rootPath: t.rootPath, parent: t.parent, device: t.device, inode: t.inode, linkCount: t.linkCount, firstChild: first, childCount: t.childCount, countedSize: size, privateSize: priv, logicalSize: t.logicalSize, fileCount: t.fileCount, modTime: t.modTime, extensionIndex: extIndex, largestFileType: largestType, flags: flags, nameOffset: t.nameOffset, nameLength: t.nameLength, names: t.names, children: children, extensions: ext, unreadablePaths: unreadablePaths, limitations: limits, volumeUsedBytes: t.volumeUsedBytes, filesSeen: t.filesSeen, dirsSeen: t.dirsSeen, largestFiles: result.topFiles(limit: 100))
     return result
 }
