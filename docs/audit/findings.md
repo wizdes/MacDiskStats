@@ -31,3 +31,20 @@ Review-notes sentences from this lens are kept for M6.
 | X8 | Free uses volumeAvailableCapacity (no purgeable) vs Finder; "not counted" unexplained | Main.swift:506,1159 | m5-main-fixes | open |
 | X9 | Frees tooltip overpromises (Trash, snapshots) and sits on the whole header | Main.swift:423,635 | m5-main-fixes | open |
 | X10 | Low: Space doesn't close Quick Look; ⌘Space shortcut clashes with Spotlight; title "— /"; cancel text says folder after disk scan; "0 unreadable" always shown; Choose Folder panel has no message; README/screens say MacDiskStats; Top 100 window isReleasedWhenClosed | Main.swift various | m5-main-fixes / M6 | open |
+
+## Lens: UI (Fable, 2026-12-09)
+| # | Finding | Where | Fix task | Status |
+|---|---|---|---|---|
+| U1 | BLOCKER use-after-free: main and Top 100 windows released on close while still referenced | Main.swift:157,1356,1375,1477 | m5-windows-menus | open |
+| U2 | BLOCKER start sheet with 6+ rows opens scrolled to bottom; selected row 0 hidden, Return scans it | Main.swift:273-285 | m5-windows-menus | open |
+| U3 | Space swallowed app-wide when a node is selected; Quick Look never closes; buttons can't be pressed with Space | Main.swift:151 | m5-windows-menus | open |
+| U4 | No Close/Minimize/Edit/Window menu items (with X6, R8c) | Main.swift:226-249 | m5-windows-menus | open |
+| U5 | Selected rows: dark text on blue highlight in light mode (2.8:1) | Main.swift:1067, Tokens.swift:116 | m5-windows-menus | open |
+| U6 | Top 100 row select makes main window key; arrows stop | Main.swift:1049-1051 | m5-windows-menus | open |
+| U7 | Top 100 opens bottom-left; new window per ⌘L; old ones blank (with X7) | Main.swift:1353-1375 | m5-windows-menus | open |
+| U8 | Top 100 and open start sheet keep old colors after light/dark switch | Main.swift:1291-1299,266-301 | m5-windows-menus | open |
+| U9 | Quick Look menu shortcut shows ⌘Space | Main.swift:240 | m5-windows-menus | open |
+| U10 | Menu/context items always enabled with no tree (no validateMenuItem) | Main.swift:1334-1347 | m5-windows-menus | open |
+| U11 | VoiceOver: banner close "×", sheet rows no selected state, MapView no role/label | Main.swift:1281,287,330; MapView.swift | m5-windows-menus | open |
+| U12 | Frees tooltip on whole header (with X9) | Main.swift:423,635 | m5-windows-menus | open |
+| U13 | Cmd-O has no attachedSheet guard; minSize lets map fall under minMapHeight with banner | Main.swift:356,159 | m5-windows-menus | open |
