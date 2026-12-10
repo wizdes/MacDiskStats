@@ -210,6 +210,7 @@ import DiskCore
             let tree = try await Scanner.scan(root: mount, options: ScanOptions(workers: 2))
             verify("FAT files count their bytes (root is not 0)", tree.countedSize[0] >= 300_000)
             verify("FAT tiny file counts at least one block", tree.countedSize[0] >= 300_003)
+            verify("FAT files get Frees (private size counts their bytes)", tree.privateSize[0] >= 300_000)
         }
     } catch { fail("FAT file sizes", error) }
     // C4: a file that reports 0 allocated bytes but has data counts its logical size; reported allocation is kept.
