@@ -122,6 +122,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var topWindow: NSWindow?
     private var topTable: NSTableView?
     private var topIDs: [Int32] = []
+    // True after a step-2 cancel or failure: the status keeps its stopped text until the next scan starts.
+    private var scanStoppedText = false
     private var isScanning = false
     private var checkingSharedFiles = false
     private var sharedFilesChecked = false
@@ -175,8 +177,11 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             if self?.startSheet != nil, event.keyCode == 125 || event.keyCode == 126 { self?.moveVolumeSelection(event.keyCode == 125 ? 1 : -1); return nil }
             // Esc stops a scan only when the main window is key: not from a sheet, Quick Look or the Top 100 window.
             if event.keyCode == 53, let self, self.isScanning, self.window.isKeyWindow, self.window.attachedSheet == nil, self.topWindow?.isKeyWindow != true, !(QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isKeyWindow) { self.cancelScan(); return nil }
-            if event.modifierFlags.contains(.command) && event.keyCode == 126 { self?.zoomOut(); return nil }
-            if event.modifierFlags.contains(.command) && event.keyCode == 36 { self?.zoomIn(); return nil }
+            // ⌘↑ and ⌘Return belong to the open sheet or folder panel while one is attached.
+            if event.modifierFlags.contains(.command), let self, self.window.attachedSheet == nil {
+                if event.keyCode == 126 { self.zoomOut(); return nil }
+                if event.keyCode == 36 { self.zoomIn(); return nil }
+            }
             if event.keyCode == 49, !event.modifierFlags.contains(.command), let self {
                 // Space toggles Quick Look, but only from the main window with no sheet and no text or button focus.
                 if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { QLPreviewPanel.shared().orderOut(nil); return nil }
@@ -589,6 +594,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if !FolderAccess.shared.begin(path) { requestAccess(for: path); return }
         scanTask?.cancel(); renderWork?.cancel(); pendingRender = nil; renderVersion += 1; scanVersion += 1
         emptyStateView?.isHidden = true
+        topIDs = []; scanStoppedText = false
         let version = scanVersion
         resetCalmScan()
         tree = nil; liveScan = nil; liveFrame = nil; liveRows = [:]; liveTypes = []; expandedIDs = []; liveTickTask?.cancel(); checkingSharedFiles = false; sharedFilesChecked = false; rootPath = path; zoomNode = 0; selectedNode = nil; hoveredNode = nil; highlightedType = nil; bannerDismissed = false; fullStatusSummary = ""
@@ -700,6 +706,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         showScanControls(false); resetCalmScan()
         progress.stopAnimation(nil); progress.isHidden = true
         status.stringValue = tree == nil ? "Scan failed: \(error.localizedDescription)" : "Shared file check failed: \(error.localizedDescription)"
+        scanStoppedText = tree != nil
         if tree != nil { summary.stringValue = status.stringValue; fullStatusSummary = summary.stringValue; layoutStatusLine() }
         else { pathBar.isHidden = true; summary.isHidden = true; status.isHidden = false; pathItemNodes.removeAll(); layoutStatusLine() }
         #if STORE
@@ -1089,9 +1096,11 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         selecting = true; outline.reloadData(); selecting = false; types.reloadData(); mapView.clearPreview()
         progress.stopAnimation(nil); progress.isHidden = true
         status.stringValue = isWholeVolumeScan ? "Scan stopped." : "Scan cancelled. Choose a folder to scan again."
+        scanStoppedText = tree != nil
         if tree != nil { summary.stringValue = status.stringValue; fullStatusSummary = summary.stringValue; layoutStatusLine() }
         else { pathBar.isHidden = true; summary.isHidden = true; status.isHidden = false; pathItemNodes.removeAll(); layoutStatusLine() }
     }
+    static let freesDashHelp = "Frees needs the second step; rescan to see it."
     private func showError(_ message: String) {
         let alert = NSAlert(); alert.messageText = "\(AppInfo.name) could not finish"; alert.informativeText = message
         alert.beginSheetModal(for: window)
@@ -1283,7 +1292,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                     spinner.isHidden = !animate
                     if animate { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
                 }
-            case "Frees": cell.textField?.stringValue = "–"
+            case "Frees": cell.textField?.stringValue = "–"; cell.textField?.toolTip = Self.freesDashHelp
             default:
                 // Volume scans: share of the volume's used bytes. Folder scans and unfinished rows stay blank.
                 let total = calmVolumeScan ? (liveFrame?.volumeUsedBytes ?? 0) : 0
@@ -1302,7 +1311,10 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         case "Size":
             cell.textField?.stringValue = tree.flags[n].contains(.unreadable) ? "unreadable" : format(tree.countedSize[n])
             cell.subviews.compactMap { $0 as? NSProgressIndicator }.forEach { $0.stopAnimation(nil); $0.isHidden = true }
-        case "Frees": cell.textField?.stringValue = tree.flags[n].contains(.unreadable) ? "–" : (sharedFilesChecked ? format(tree.privateSize[n]) : "–")
+        case "Frees":
+            let waiting = !tree.flags[n].contains(.unreadable) && !sharedFilesChecked
+            cell.textField?.stringValue = tree.flags[n].contains(.unreadable) ? "–" : (sharedFilesChecked ? format(tree.privateSize[n]) : "–")
+            cell.textField?.toolTip = waiting ? Self.freesDashHelp : nil
         default:
             let root = max(1, tree.countedSize[0]); cell.textField?.stringValue = tree.flags[n].contains(.unreadable) ? "—" : String(format: "%.1f%%", Double(tree.countedSize[n]) / Double(root) * 100)
         }
@@ -1450,6 +1462,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             return
         }
         guard let tree else { return }
+        // After a stopped or failed step 2 the "Scan stopped." text stays; hover must not overwrite it.
+        if scanStoppedText { layoutStatusLine(); return }
         let suffix = checkingSharedFiles ? " · checking shared files…" : ""
         if let id = hoveredNode ?? selectedNode, id >= 0, Int(id) < tree.parent.count {
             let size = tree.flags[Int(id)].contains(.unreadable) ? "unreadable" : format(tree.countedSize[Int(id)])
@@ -1866,7 +1880,10 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 while isScanning && Date() < unicodeLimit { try? await Task.sleep(for: .milliseconds(20)) }
                 check("bug: live scan of NFC and NFD names does not crash", !isScanning && tree.map { $0.countedSize[0] > 0 } == true)
                 // A scan of a folder that is missing fails; the empty state with its Scan a Disk button must show again.
+                // Old Top 100 ids from a previous scan must not survive into the new one.
+                topIDs = [0]
                 startScan(expectedPath + "/missing-folder")
+                check("bug: Top 100 ids clear at scan start", topIDs.isEmpty)
                 let missingLimit = Date().addingTimeInterval(20)
                 while isScanning && Date() < missingLimit { try? await Task.sleep(for: .milliseconds(20)) }
                 check("bug: failed scan shows Scan a Disk button", !isScanning && tree == nil && emptyStateView?.isHidden == false && emptyStateButton?.isHidden == false)
