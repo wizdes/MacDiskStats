@@ -41,3 +41,24 @@ NSPrivacyTracking false; NSPrivacyTrackingDomains empty; NSPrivacyCollectedDataT
 - The start sheet lists saved grant folders (FolderAccess.shared.grantedPaths that are not volume roots) as extra rows under the volumes.
 - The Full Disk Access banner stays in STORE as optional help.
 - Debug builds take `MDS_DISPLAY_NAME` (env, read by build.sh) for CFBundleDisplayName, so screenshots can say FullDiskStats.
+
+# M3: calm scanning view (concept A, user pick 2026-12-09)
+Mockups: docs/design/scan-view/page/index.html (frames A1-A3, F1-F3).
+
+## DiskCore
+- `ScanOptions.focusTopFolders: Bool = true`. When true, the scan queue prefers jobs whose top-level folder (levelOne) was discovered earliest: idle workers always take a job from the earliest top folder that still has queued jobs, and only fall through to the next folder when it has none. priorityRoots (prioritize) still win over this. Phase-1 time on a big tree must stay within 15% of the old breadth-first order.
+- `public struct FinishedFolder: Sendable { public let id: Int32; public let name: String; public let bytes: Int64; public let order: Int }` — order = 0,1,2… in the order top folders finished.
+- `LiveScan.finishedTopFolders() -> [FinishedFolder]` — direct children of the root (directories) whose whole subtree is done (pendingWork == 0), in finish order. Direct child FILES of the root are not included.
+- `LiveScan.readingTopFolder() -> LiveNode?` — the earliest unfinished top folder (the one being read), with its bytes so far.
+- `LiveScan.folderTree(of id: Int32, typeOrder: [String]) -> FileTree?` — a FileTree whose node 0 is that folder (rootPath = its full path), holding only its descendants, with sizes, children and largestFileType computed the same way as `finish()` does for the whole tree. `extensions` are ordered by `typeOrder` first (names in typeOrder keep those indices), then the rest by bytes. nil if the folder is unfinished. Must not hold the state lock for long: copy the needed rows under the lock, build outside it.
+- `public enum ScanColumns { public static func layout(finished: [(id: Int32, bytes: Int64)], denominator: Int64, width: Double, smallFraction: Double = 0.04, gap: Double = 2) -> ScanColumnLayout }`
+  `public struct ScanColumnLayout: Sendable { public let columns: [ScanColumn]; public let small: ScanColumn?; public let stripe: (x: Double, width: Double) }`
+  `public struct ScanColumn: Sendable { public let ids: [Int32]; public let bytes: Int64; public let x: Double; public let width: Double }`
+  Big folders (bytes/denominator >= smallFraction) get one column each, left to right in the given (finish) order, width = width * bytes/denominator. Small folders share one `small` column pinned to the right edge. The stripe fills the gap between. Widths never shrink below 0; if finished bytes exceed denominator, scale so the total fits and stripe width = 0. Deterministic: same input, same output (so a column never moves when nothing new finished).
+- Folder-scan scale (no known total): the app passes `denominator = finishedBytes / 0.75` (stripe keeps 25%) — computed only when a folder finishes.
+
+## App
+- `MapView.showColumns(_ layout: ScanColumnLayout, images: [Int32: CGImage], names: [Int32: String], sizes: [Int32: String], stripeTitle: String, stripeDetail: String, smallLabel: String?)` draws: each column's image (already shaded by Treemap at the column's pixel size), a vertical or top-left label "name · size", the small column, and a striped neutral block (Tokens.liveStripe colors, 45° stripes, light and dark) with two centered text lines. Replaces showPreview for the main scan; no animation inside; CATransaction actions disabled. `MapView.crossfadeToFinal()` arms a 250 ms fade for the next `show(_:width:height:)` (none if Reduce Motion).
+- Status bar during scan: "Step 1 of 2 · Reading folders · <counted> of about <used> · <files> files" with its own bar; step 2: "Step 2 of 2 · Checking shared files" with a bar starting at 0. A "Stop" button (⌘.) at the right of the status bar while scanning.
+- Lists during scan: % column is of volume used bytes (folder scans: blank until final). Folder list and type list re-sort only when finishedTopFolders() grows. Type colours are pinned by type name for the whole scan (first-seen top-6 order).
+- Phase 2: map frozen; sizes and Frees update once at the end.
