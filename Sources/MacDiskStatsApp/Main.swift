@@ -45,6 +45,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var outline: NSOutlineView!
     private var types: NSTableView!
     private var status: NSTextField!
+    private var emptyStateView: NSView?
+    private var emptyStateButton: NSButton?
     private var pathBar: NSPathControl!
     private var pathItemNodes: [ObjectIdentifier: Int32] = [:]
     private var fullStatusSummary = ""
@@ -418,6 +420,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     @objc private func closeStartSheet() {
         guard let sheet = startSheet else { return }
         window.endSheet(sheet); sheet.orderOut(nil); startSheet = nil; startView = nil
+        updateEmptyState()
     }
     @objc private func scanSelectedVolume() {
         guard volumePaths.indices.contains(selectedVolume) else { return }
@@ -520,6 +523,14 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let panes = PaneLayoutView(frame: NSRect(x: 0, y: Tokens.statusHeight, width: host.bounds.width, height: host.bounds.height - Tokens.statusHeight), tree: treeScroll, types: typeScroll, map: map)
         panes.autoresizingMask = [.width, .height]
         host.addSubview(panes)
+        let empty = NSView(frame: .zero)
+        empty.identifier = NSUserInterfaceItemIdentifier("emptyState")
+        let emptyText = label("No scan yet", font: Tokens.statusFont, color: Tokens.muted(dark))
+        emptyText.alignment = .center
+        let emptyButton = NSButton(title: "Scan a Disk…", target: self, action: #selector(showStart))
+        emptyButton.bezelStyle = .rounded
+        empty.addSubview(emptyText); empty.addSubview(emptyButton)
+        host.addSubview(empty); emptyStateView = empty; emptyStateButton = emptyButton
         panes.layoutSubtreeIfNeeded()
         progress = StatusProgressView(frame: NSRect(x: Tokens.statusMargin, y: (Tokens.statusHeight - Tokens.statusBarHeight) / 2, width: Tokens.statusBarWidth, height: Tokens.statusBarHeight))
         progress.style = .bar; progress.minValue = 0; progress.maxValue = 100; progress.isIndeterminate = false; progress.doubleValue = 0
@@ -553,11 +564,30 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             panes.layoutSubtreeIfNeeded()
         }
         refreshAppearance()
+        updateEmptyState()
     }
 
+    // Centered "No scan yet" and "Scan a Disk…" over the map area; shown only with no tree and no scan.
+    private func updateEmptyState() {
+        emptyStateView?.isHidden = tree != nil || isScanning || liveScan != nil
+        layoutEmptyState()
+    }
+    private func layoutEmptyState() {
+        guard let host = scanView, let empty = emptyStateView, let button = emptyStateButton, let mapView else { return }
+        let area = mapView.convert(mapView.bounds, to: host)
+        empty.frame = area
+        guard let text = empty.subviews.first as? NSTextField else { return }
+        button.sizeToFit()
+        let textHeight = Tokens.statusLabelHeight
+        let stackHeight = textHeight + Tokens.statusGap + button.frame.height
+        let bottom = max(0, (area.height - stackHeight) / 2)
+        text.frame = NSRect(x: 0, y: bottom + button.frame.height + Tokens.statusGap, width: area.width, height: textHeight)
+        button.frame.origin = NSPoint(x: max(0, (area.width - button.frame.width) / 2), y: bottom)
+    }
     private func startScan(_ path: String) {
         if !FolderAccess.shared.begin(path) { requestAccess(for: path); return }
         scanTask?.cancel(); renderWork?.cancel(); pendingRender = nil; renderVersion += 1; scanVersion += 1
+        emptyStateView?.isHidden = true
         let version = scanVersion
         resetCalmScan()
         tree = nil; liveScan = nil; liveFrame = nil; liveRows = [:]; liveTypes = []; expandedIDs = []; liveTickTask?.cancel(); checkingSharedFiles = false; sharedFilesChecked = false; rootPath = path; zoomNode = 0; selectedNode = nil; hoveredNode = nil; highlightedType = nil; bannerDismissed = false; fullStatusSummary = ""
@@ -1044,6 +1074,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let cancelledLive = liveScan
         liveScan = nil; liveFrame = nil; liveRows = [:]; liveTypes = []
         if let cancelledLive { DispatchQueue.global(qos: .utility).async { withExtendedLifetime(cancelledLive) {} } }
+        updateEmptyState()
         selecting = true; outline.reloadData(); selecting = false; types.reloadData(); mapView.clearPreview()
         progress.stopAnimation(nil); progress.isHidden = true
         status.stringValue = isWholeVolumeScan ? "Scan stopped." : "Scan cancelled. Choose a folder to scan again."
@@ -1480,6 +1511,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         layoutStatusLine()
     }
     private func layoutStatusLine() {
+        layoutEmptyState()
         guard let host = scanView, let pathBar, let summary, let estimateNote, let progress else { return }
         var right = host.bounds.width - Tokens.statusMargin
         let textY = (Tokens.statusHeight - Tokens.statusLabelHeight) / 2
@@ -1740,6 +1772,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         check("start screen lists disks", startView != nil && !volumeButtons.isEmpty)
         if script == "start" {
             check("bug: empty layout is present before scan", scanView != nil && outline.numberOfRows == 0 && types.numberOfRows == 0 && mapView.layoutData == nil && status.stringValue == "No scan yet")
+            check("bug: empty state is visible before scan", emptyStateView?.isHidden == false && emptyStateButton?.title == "Scan a Disk…")
             check("bug: path bar absent before scan", pathBar.isHidden && summary.isHidden)
             check("bug: scan sheet is attached at launch", startSheet != nil && window.attachedSheet === startSheet && !volumePaths.isEmpty)
             let firstSheet = startSheet
@@ -1756,9 +1789,14 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             check("bug: Escape closes start sheet", startSheet == nil)
             if startSheet != nil, let cancelButton { NSApp.sendAction(cancelButton.action!, to: cancelButton.target, from: cancelButton) }
             check("bug: cancel keeps empty layout", startSheet == nil && scanView != nil && outline.numberOfRows == 0 && status.stringValue == "No scan yet")
+            check("bug: empty state shows after start sheet cancel", startSheet == nil && emptyStateView?.isHidden == false && emptyStateButton?.isHidden == false)
             let newScanItem = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "File" })?.submenu?.item(withTitle: "New Scan")
             if let newScanItem { NSApp.sendAction(newScanItem.action!, to: newScanItem.target, from: newScanItem) }
             check("bug: New Scan reopens sheet", newScanItem?.keyEquivalent == "n" && startSheet != nil && window.attachedSheet === startSheet)
+            func menuHasTitle(_ title: String, in menu: NSMenu?) -> Bool {
+                menu?.items.contains { $0.title == title || menuHasTitle(title, in: $0.submenu) } == true
+            }
+            check("bug: Rescan Folder menu item absent", !menuHasTitle("Rescan Folder", in: NSApp.mainMenu))
             sendKey(45, "n", .command)
             check("bug: Cmd-N with sheet open does not queue another", startSheet != nil && window.attachedSheet === startSheet)
             let originalHost = scanView
@@ -1766,6 +1804,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             if let expectedPath { volumePaths = [expectedPath]; selectedVolume = 0; sendKey(36, "\r") }
             check("bug: sheet Scan keeps the same layout", startSheet == nil && isScanning && scanView === originalHost)
             check("bug: Return starts selected scan", isScanning && self.rootPath == expectedPath)
+            check("bug: empty state hides when scan starts", emptyStateView?.isHidden == true)
             check("bug: progress does not cover scanning text", status.frame.maxX <= progress.frame.minX - Tokens.statusGap)
             progress.isIndeterminate = false; progress.doubleValue = 47
             check("bug: progress fill matches 47 percent", abs(progress.fillWidth - progress.bounds.width * 0.47) <= 2)
