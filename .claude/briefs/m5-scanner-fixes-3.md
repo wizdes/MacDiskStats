@@ -1,0 +1,12 @@
+TASK: m5-scanner-fixes-3
+CHECK: scripts/build.sh debug && build/checks | tail -3
+FILES: Sources/DiskCore/Scanner.swift (openDirectory/scanDirectory path opening, step 2 / enrich*, add() owner choice — NOT the per-folder FIFO queue code or the LiveScan API, another builder edits those), Tests/checks/CornerCaseChecks.swift
+COVERS: Bug fixes | -
+
+Goal: fix the last corner-case findings in docs/audit/findings.md, in this order, committing after each: C5, C6, C3, C4. Details for each are in .claude/briefs/m5-scanner-fixes.md items 3, 4, 5 and 12; auditor fixtures in /private/tmp/claude-501/s/976660564492/scratchpad/cc.
+
+1. C5 first (it also makes the existing "1500-deep chain lays out" check take seconds instead of minutes): today a folder past PATH_MAX is opened by re-walking every component from the root (Scanner.swift openDirectory ~619). Instead open the path in chunks: split the components into runs whose joined length stays under PATH_MAX - 1 and call openat once per run, starting from the root fd, closing intermediate fds. Keep the same device and firmlink safety checks the walk does today (allowedDevices); if they need per-component checks, check only at mount boundaries recorded in the tree. Measure: time `build/checks` before and after (it includes the 1500-deep check) and put both numbers in the commit message.
+2. C6: hard-link and clone owner is deterministic: among nodes sharing an inode (or clone id), the one with the smallest full path (byte order) owns the bytes. Check: 5 scans of a fixture with 3 hard links in 3 folders give identical per-folder countedSize.
+3. C3: on volumes without clone support, step 2 sets privateSize = countedSize for files that are not hard-link duplicates (not 0). Check with an HFS+ image (`hdiutil create -size 16m -fs "HFS+" -volname T <scratch>/t.dmg`, `hdiutil attach -nobrowse -mountpoint <scratch>/mnt <dmg>`, detach in a trap). If hdiutil fails here, unit-test the decision as a pure function and say so.
+4. C4: when allocated size is 0 but logical size > 0 (FAT), use st_blocks*512 from fstatat, or the logical size rounded up to the volume block size. Check with a FAT32 image the same way, or a pure-function test.
+Write each check first and see it fail. Do not touch Main.swift, Extended.swift, the FIFO queue code or the LiveScan API. Do not add ScanError cases. Do not loosen existing checks. The "vanished live folder" unit check is known flaky (~1 in 6); if only it fails, rerun once and report both. 40 minutes.
