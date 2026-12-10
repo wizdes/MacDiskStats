@@ -157,5 +157,66 @@ import DiskCore
         verify("cancel mid-read does not mark the half-read folder finished", !names.contains("big"))
     } catch { fail("cancel mid-read", error) }
 
+    // C3/C4: real non-APFS volumes. Each image is created and attached in the checks' temp base and always detached.
+    func runTool(_ tool: String, _ args: [String]) -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = args
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return (-1, "\(error)") }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+    struct VolumeError: Error, CustomStringConvertible { let description: String }
+    func withVolume(_ name: String, fs: String, _ body: (String) async throws -> Void) async throws {
+        let image = base.appendingPathComponent("\(name).dmg")
+        let mount = base.appendingPathComponent("\(name)-mnt", isDirectory: true)
+        if fm.fileExists(atPath: image.path) { try fm.removeItem(at: image) }
+        try fm.createDirectory(at: mount, withIntermediateDirectories: true)
+        let created = runTool("/usr/bin/hdiutil", ["create", "-size", "16m", "-fs", fs, "-volname", name, image.path, "-ov"])
+        guard created.status == 0 else { throw VolumeError(description: "hdiutil create \(fs) failed: \(created.output)") }
+        let attached = runTool("/usr/bin/hdiutil", ["attach", "-nobrowse", "-mountpoint", mount.path, image.path])
+        guard attached.status == 0 else { throw VolumeError(description: "hdiutil attach \(name) failed: \(attached.output)") }
+        defer {
+            let detached = runTool("/usr/bin/hdiutil", ["detach", mount.path])
+            if detached.status != 0 { print("FAIL corner case detach \(name): \(detached.output)") }
+        }
+        try await body(mount.path)
+    }
+
+    // C3: on a volume without clone support (HFS+ reports no private size), a plain file's Frees are its allocated bytes, not 0.
+    do {
+        try await withVolume("c3-hfs", fs: "HFS+") { mount in
+            let dir = URL(fileURLWithPath: mount, isDirectory: true)
+            let small = dir.appendingPathComponent("small.txt")
+            try Data("x".utf8).write(to: small)
+            try Data(repeating: 7, count: 1_000_000).write(to: dir.appendingPathComponent("big.bin"))
+            try fm.linkItem(at: small, to: dir.appendingPathComponent("small-link.txt"))
+            let tree = try await Scanner.scan(root: mount, options: ScanOptions(workers: 2))
+            verify("non-clone volume gives plain files Frees (not 0)", tree.privateSize[0] >= 1_000_000)
+            verify("hard-link duplicate adds no Frees on a non-clone volume", tree.privateSize[0] < tree.countedSize[0])
+        }
+    } catch { fail("non-clone volume Frees", error) }
+
+    // C4: FAT reports 0 allocated bytes for files in some cases; the scan must still count their logical size.
+    do {
+        try await withVolume("c4-fat", fs: "MS-DOS") { mount in
+            let dir = URL(fileURLWithPath: mount, isDirectory: true)
+            try Data(repeating: 5, count: 300_000).write(to: dir.appendingPathComponent("a.bin"))
+            try Data(repeating: 6, count: 3).write(to: dir.appendingPathComponent("b.txt"))
+            let tree = try await Scanner.scan(root: mount, options: ScanOptions(workers: 2))
+            verify("FAT files count their bytes (root is not 0)", tree.countedSize[0] >= 300_000)
+            verify("FAT tiny file counts at least one block", tree.countedSize[0] >= 300_003)
+        }
+    } catch { fail("FAT file sizes", error) }
+    // C4: a file that reports 0 allocated bytes but has data counts its logical size; reported allocation is kept.
+    verify("zero allocation with data counts the logical size", Scanner.allocationFallback(allocated: 0, logical: 300_000, cloneVolume: false) == 300_000)
+    verify("reported allocation is kept", Scanner.allocationFallback(allocated: 4096, logical: 3, cloneVolume: false) == 4096)
+    verify("zero allocation with no data stays 0", Scanner.allocationFallback(allocated: 0, logical: 0, cloneVolume: false) == 0)
+    verify("APFS zero allocation (dataless file) stays 0", Scanner.allocationFallback(allocated: 0, logical: 300_000, cloneVolume: true) == 0)
+
     return (tests, failures)
 }

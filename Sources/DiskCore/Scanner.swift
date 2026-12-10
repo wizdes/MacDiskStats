@@ -268,6 +268,8 @@ private final class State: @unchecked Sendable {
     let rootPath: String
     let rootFD: Int32
     let rootDevice: UInt64
+    // Set once from the root volume before the scan starts (true when the volume supports file cloning, as APFS does).
+    var cloneVolume = false
     let dataDevice: UInt64
     let volumeUsed: Int64
     let options: ScanOptions
@@ -452,7 +454,7 @@ private final class State: @unchecked Sendable {
         if forceUnreadable || e.error != 0 { f.insert(.unreadable) }
         if isLink { f.insert(.symlink) }
         let key = Key(device: e.device, inode: e.inode)
-        var size = isDir ? 0 : max(0, e.allocated)
+        var size = isDir ? 0 : Scanner.allocationFallback(allocated: e.allocated, logical: e.logical, cloneVolume: cloneVolume)
         var privateSize = isDir || !options.includePrivateSize ? 0 : max(0, e.privateBytes)
         if !isDir && !isLink && e.links > 1 {
             f.insert(.hardlink)
@@ -560,6 +562,13 @@ public enum Scanner {
     public static func indexFits(_ count: Int, appending: Int = 0) -> Bool {
         count >= 0 && appending >= 0 && count <= Int(Int32.max) - appending
     }
+    // FAT and exFAT can report 0 allocated bytes for a file that has data. On a volume without clone support,
+    // such a file counts its logical size instead of 0. APFS (clone support) keeps the reported value, so
+    // dataless (evicted) files still count 0.
+    public static func allocationFallback(allocated: Int64, logical: Int64, cloneVolume: Bool) -> Int64 {
+        guard allocated <= 0, logical > 0, !cloneVolume else { return max(0, allocated) }
+        return logical
+    }
     public static func scan(root path: String, options: ScanOptions = ScanOptions(), progress: (@Sendable (ScanProgress) -> Void)? = nil, phase1: (@MainActor @Sendable (FileTree) -> Void)? = nil, live: (@MainActor @Sendable (LiveScan) -> Void)? = nil, phase2Progress: (@Sendable (Int, Int) -> Void)? = nil, focusTopFolders: Bool = true) async throws -> FileTree {
         guard options.includePrivateSize && options.twoPhase else { return try await scanSingle(root: path, options: options, progress: progress, live: live, focus: focusTopFolders) }
         var quick = options
@@ -596,6 +605,7 @@ public enum Scanner {
         let used = volumeUsedBytes(root: normalized)
         // A volume that reports no used bytes (such as an autofs home) is not an error: the app treats it as unknown.
         let state = State(path: normalized, fd: fd, device: UInt64(st.st_dev), dataDevice: dataDevice, inode: st.st_ino, volumeUsed: used, options: options, progress: progress, liveEnabled: live != nil, focus: focus)
+        state.cloneVolume = try URL(fileURLWithPath: normalized).resourceValues(forKeys: [.volumeSupportsFileCloningKey]).volumeSupportsFileCloning ?? false
         await live?(LiveScan(state))
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -929,9 +939,11 @@ private final class Enrichment: @unchecked Sendable {
     var counted: [Int64]
     var priv: [Int64]
     var flags: [NodeFlags]
-    init(tree: FileTree, fd: Int32, options: ScanOptions, progress: (@Sendable (Int, Int) -> Void)?) {
+    let clonesSupported: Bool
+    init(tree: FileTree, fd: Int32, options: ScanOptions, progress: (@Sendable (Int, Int) -> Void)?, clonesSupported: Bool) {
         self.tree = tree; self.fd = fd; self.options = options
         self.progress = progress
+        self.clonesSupported = clonesSupported
         var allowed: Set<UInt64> = [tree.device[0]]
         if tree.rootPath == "/" { var data = stat(); if stat("/System/Volumes/Data", &data) == 0 { allowed.insert(UInt64(data.st_dev)) } }
         allowedDevices = allowed
@@ -965,7 +977,8 @@ private final class Enrichment: @unchecked Sendable {
         let oldFlags = tree.flags[i]
         guard !oldFlags.contains(.isDir) else { return nil }
         guard device == tree.device[i], inode == tree.inode[i] else { skip(id); return nil }
-        let size = max(0, allocated), privateSize = max(0, privateBytes)
+        let size = Scanner.allocationFallback(allocated: allocated, logical: tree.logicalSize[i], cloneVolume: clonesSupported)
+        let privateSize = clonesSupported ? max(0, privateBytes) : size
         let hardlink = linkCount > 1 && !oldFlags.contains(.symlink)
         let clone = !oldFlags.contains(.symlink) && refs > 1 && cloneID != 0
         let sharedMask = NodeFlags.hardlink.rawValue | NodeFlags.hardlinkDup.rawValue | NodeFlags.cloneShared.rawValue
@@ -1010,9 +1023,11 @@ private final class Enrichment: @unchecked Sendable {
 }
 
 private func enrich(_ tree: FileTree, options: ScanOptions, progress: (@Sendable (Int, Int) -> Void)?) async throws -> FileTree {
+    // Without clone support nothing is shared, so every plain file's Frees are its allocated bytes.
+    let clonesSupported = try URL(fileURLWithPath: tree.rootPath).resourceValues(forKeys: [.volumeSupportsFileCloningKey]).volumeSupportsFileCloning ?? false
     let fd = open(tree.rootPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard fd >= 0 else { throw Scanner.ScanError.cannotOpen(tree.rootPath, errno) }
-    let state = Enrichment(tree: tree, fd: fd, options: options, progress: progress)
+    let state = Enrichment(tree: tree, fd: fd, options: options, progress: progress, clonesSupported: clonesSupported)
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
             let group = DispatchGroup()
