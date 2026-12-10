@@ -158,10 +158,11 @@ import DiskCore
         let mid = frame.height / 2
         let titleLayer = textLayer(title, font: Tokens.stripeTitleFont, color: Tokens.stripeTitleInk(dark), scale: scale)
         titleLayer.alignmentMode = .center
-        titleLayer.frame = CGRect(x: 0, y: mid + 2, width: frame.width, height: Tokens.stripeTitleHeight)
+        // The map view is flipped (y grows down), so the title sits above the middle and the detail below it.
+        titleLayer.frame = CGRect(x: 0, y: mid - 2 - Tokens.stripeTitleHeight, width: frame.width, height: Tokens.stripeTitleHeight)
         let detailLayer = textLayer(detail, font: Tokens.stripeDetailFont, color: Tokens.stripeDetailInk(dark), scale: scale)
         detailLayer.alignmentMode = .center
-        detailLayer.frame = CGRect(x: 0, y: mid - 2 - Tokens.stripeDetailHeight, width: frame.width, height: Tokens.stripeDetailHeight)
+        detailLayer.frame = CGRect(x: 0, y: mid + 2, width: frame.width, height: Tokens.stripeDetailHeight)
         block.addSublayer(titleLayer)
         block.addSublayer(detailLayer)
         return block

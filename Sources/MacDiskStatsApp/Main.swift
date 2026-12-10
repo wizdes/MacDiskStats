@@ -247,7 +247,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if notification.object as? NSWindow === window, topWindow?.isVisible == true { topWindow?.close() }
     }
     func applicationWillTerminate(_ notification: Notification) { FolderAccess.shared.endAll() }
-    func windowDidResize(_ notification: Notification) { layoutStatusLine(); scheduleMapRender() }
+    func windowDidResize(_ notification: Notification) { layoutStatusLine(); scheduleMapRender(); layoutEmptyState() }
     func windowDidChangeBackingProperties(_ notification: Notification) { scheduleMapRender() }
 
     private func parseArguments() {
@@ -485,7 +485,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         map.onHover = { [weak self] in self?.hoveredNode = $0; self?.updateStatus() }
         map.onDoubleClick = { [weak self] in self?.selectNode($0, fromMap: true); self?.zoomIn() }
         map.onContextMenu = { [weak self] _ in self?.contextMenu() }
-        map.onResize = { [weak self] in self?.scheduleMapRender() }
+        map.onResize = { [weak self] in self?.scheduleMapRender(); self?.layoutEmptyState() }
         let treeScroll = NSScrollView(frame: .zero); treeScroll.hasVerticalScroller = true; treeScroll.autohidesScrollers = true
         outline = ActionOutlineView(frame: .zero); outline.rowHeight = Tokens.rowHeight; outline.usesAutomaticRowHeights = false; outline.headerView = NSTableHeaderView()
         (outline as? ActionOutlineView)?.onMenu = { [weak self] node in
@@ -538,6 +538,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let emptyButton = NSButton(title: "Scan a Disk…", target: self, action: #selector(showStart))
         emptyButton.bezelStyle = .rounded
         empty.addSubview(emptyText); empty.addSubview(emptyButton)
+        emptyText.autoresizingMask = [.width, .minYMargin, .maxYMargin]
+        emptyButton.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
         host.addSubview(empty); emptyStateView = empty; emptyStateButton = emptyButton
         panes.layoutSubtreeIfNeeded()
         progress = StatusProgressView(frame: NSRect(x: Tokens.statusMargin, y: (Tokens.statusHeight - Tokens.statusBarHeight) / 2, width: Tokens.statusBarWidth, height: Tokens.statusBarHeight))
@@ -1015,7 +1017,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             if let reading {
                 detail = "Now reading \(reading.name) · \(format(reading.bytes)) so far"
                 let more = topFolderCount - finished.count - 1
-                if !wholeVolume && more > 0 { detail += " · \(more) more folders after it" }
+                if !wholeVolume && more > 0 { detail += more == 1 ? " · 1 more folder after it" : " · \(more) more folders after it" }
             }
             stripeTexts = (title: title, detail: detail)
         }
