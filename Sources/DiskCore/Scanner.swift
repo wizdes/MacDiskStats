@@ -45,6 +45,12 @@ public struct LiveNode: Sendable {
     public let isUnreadable: Bool
     public let extensionName: String
 }
+public struct FinishedFolder: Sendable {
+    public let id: Int32
+    public let name: String
+    public let bytes: Int64
+    public let order: Int
+}
 public struct LiveSnapshot: Sendable {
     public let children: [Int32: [LiveNode]]
     public let nodes: [Int32: LiveNode]
@@ -117,14 +123,52 @@ public final class LiveScan: @unchecked Sendable {
         return LiveSnapshot(children: children, nodes: nodes, extensions: extensions, countedBytes: state.runningBytes,
                             filesSeen: state.filesSeen, volumeUsedBytes: state.volumeUsed, mapTypes: mapTypes)
     }
+    // Top folders (direct child directories of the root) whose whole subtree is done, in finish order.
+    public func finishedTopFolders() -> [FinishedFolder] {
+        state.lock.lock(); defer { state.lock.unlock() }
+        return state.topFinished.enumerated().compactMap { order, id in
+            guard let node = state.liveNode(id) else { return nil }
+            return FinishedFolder(id: id, name: node.name, bytes: node.bytes, order: order)
+        }
+    }
+    // The earliest top folder that is not finished yet.
+    public func readingTopFolder() -> LiveNode? {
+        state.lock.lock(); defer { state.lock.unlock() }
+        guard state.liveEnabled else { return nil }
+        for id in state.childIDs[0] where state.flags[Int(id)].contains(.isDir) && !state.topFinishedSet.contains(id) {
+            return state.liveNode(id)
+        }
+        return nil
+    }
+    // A finished folder as its own tree: node 0 is the folder. Nil while the folder is still being read.
+    public func folderTree(of id: Int32, typeOrder: [String]) -> FileTree? {
+        guard let rows = state.folderRows(id) else { return nil }
+        return buildFolderTree(rows, typeOrder: typeOrder)
+    }
     public func prioritize(_ id: Int32) {
         state.lock.lock(); defer { state.lock.unlock() }
         guard id >= 0, Int(id) < state.parent.count else { return }
         state.priorityRoots.insert(id)
+        // Queued jobs under id move to the priority stack, in their current order (first popped first).
+        var moved: [Job] = []
+        if state.focus {
+            for k in state.folderKeys.indices {
+                let pending = state.folderQueues[k][state.folderHeads[k]...]
+                let matched = pending.filter { state.isDescendant($0.id, of: id) }
+                guard !matched.isEmpty else { continue }
+                moved += matched
+                let rest = pending.filter { !state.isDescendant($0.id, of: id) }
+                state.folderQueues[k] = Array(rest)
+                state.folderHeads[k] = 0
+                state.folderQueued -= matched.count
+            }
+        }
         let pending = state.queue[state.queueHead...]
-        let first = pending.filter { state.isDescendant($0.id, of: id) }
+        moved += pending.filter { state.isDescendant($0.id, of: id) }
         let rest = pending.filter { !state.isDescendant($0.id, of: id) }
-        state.queue.replaceSubrange(state.queueHead..., with: first + rest)
+        state.queue = Array(rest)
+        state.queueHead = 0
+        state.priority.append(contentsOf: moved.reversed())
         state.lock.broadcast()
     }
 }
@@ -132,6 +176,8 @@ private final class State: @unchecked Sendable {
     let lock = NSCondition()
     var queue: [Job] = []
     var queueHead = 0
+    // Priority jobs (under a prioritize() root) form a stack: O(1) push and pop, checked before any other queue.
+    var priority: [Job] = []
     var active = 0
     var done = false
     var cancelled = false
@@ -174,6 +220,16 @@ private final class State: @unchecked Sendable {
     var completedDirectories = 0
     var completionOrder: [Int] = [0]
     var priorityRoots = Set<Int32>()
+    // Focus mode: one FIFO per top folder (key = levelOne), keys in discovery order.
+    let focus: Bool
+    var folderKeys: [Int32] = []
+    var folderIndex: [Int32: Int] = [:]
+    var folderQueues: [[Job]] = []
+    var folderHeads: [Int] = []
+    var folderQueued = 0
+    var folderCursor = 0
+    var topFinished: [Int32] = []
+    var topFinishedSet = Set<Int32>()
     var progress: (@Sendable (ScanProgress) -> Void)?
     let links = Shards()
     let clones = Shards()
@@ -184,14 +240,50 @@ private final class State: @unchecked Sendable {
     let volumeUsed: Int64
     let options: ScanOptions
     let liveEnabled: Bool
-    init(path: String, fd: Int32, device: UInt64, dataDevice: UInt64, inode: UInt64, volumeUsed: Int64, options: ScanOptions, progress: (@Sendable (ScanProgress) -> Void)?, liveEnabled: Bool) {
+    init(path: String, fd: Int32, device: UInt64, dataDevice: UInt64, inode: UInt64, volumeUsed: Int64, options: ScanOptions, progress: (@Sendable (ScanProgress) -> Void)?, liveEnabled: Bool, focus: Bool) {
         self.device = [device]; self.inode = [inode]
-        rootPath = path; rootFD = fd; rootDevice = device; self.dataDevice = dataDevice; self.volumeUsed = volumeUsed; self.options = options; self.progress = progress; self.liveEnabled = liveEnabled
+        rootPath = path; rootFD = fd; rootDevice = device; self.dataDevice = dataDevice; self.volumeUsed = volumeUsed; self.options = options; self.progress = progress; self.liveEnabled = liveEnabled; self.focus = focus
         if !options.includePrivateSize { limitations.insert("private and clone attributes disabled; shared clone bytes may be counted twice") }
         let rootKey = Key(device: device, inode: inode)
-        seenDirs.insert(rootKey); openedDirs.insert(rootKey); queue = [Job(id: 0, path: ".", key: rootKey, firmlink: false, rawPath: false)]
+        seenDirs.insert(rootKey); openedDirs.insert(rootKey)
+        let rootJob = Job(id: 0, path: ".", key: rootKey, firmlink: false, rawPath: false)
+        if focus { enqueueFolderJob(rootJob, key: -1) } else { queue = [rootJob] }
     }
     deinit { close(rootFD) }
+    var hasQueued: Bool { !priority.isEmpty || queueHead < queue.count || folderQueued > 0 }
+    // True when id is under a priority root. Walks the parent chain: O(depth), no per-root scan.
+    func isPriority(_ id: Int32) -> Bool {
+        var at = id
+        while at >= 0 {
+            if priorityRoots.contains(at) { return true }
+            at = parent[Int(at)]
+        }
+        return false
+    }
+    // Caller holds the lock.
+    private func folderSlot(_ key: Int32) -> Int {
+        if let known = folderIndex[key] { return known }
+        let k = folderKeys.count
+        folderKeys.append(key); folderIndex[key] = k; folderQueues.append([]); folderHeads.append(0)
+        return k
+    }
+    private func enqueueFolderJob(_ job: Job, key: Int32) {
+        let k = folderSlot(key)
+        folderQueues[k].append(job); folderQueued += 1
+        if k < folderCursor { folderCursor = k }
+    }
+    // Caller holds the lock and has checked folderQueued > 0. Earliest top folder with queued jobs first.
+    private func takeFolderJob() -> Job {
+        while folderHeads[folderCursor] == folderQueues[folderCursor].count { folderCursor += 1 }
+        let job = folderQueues[folderCursor][folderHeads[folderCursor]]
+        folderHeads[folderCursor] += 1; folderQueued -= 1
+        return job
+    }
+    // Caller holds the lock. Records a top folder whose whole subtree is done, in finish order.
+    private func recordTopFinished(_ id: Int32) {
+        guard topFinishedSet.insert(id).inserted else { return }
+        topFinished.append(id)
+    }
     private func internExtension(_ name: UnsafeRawBufferPointer) -> Int32 {
         var dot = -1
         for i in name.indices where name[i] == 46 { dot = i }
@@ -217,9 +309,13 @@ private final class State: @unchecked Sendable {
     }
     func next() -> Job? {
         lock.lock(); defer { lock.unlock() }
-        while queueHead == queue.count && active > 0 && !cancelled { lock.wait() }
-        if cancelled || queueHead == queue.count { done = true; lock.broadcast(); return nil }
-        let j = queue[queueHead]; queueHead += 1; active += 1
+        while !hasQueued && active > 0 && !cancelled { lock.wait() }
+        if cancelled || !hasQueued { done = true; lock.broadcast(); return nil }
+        let j: Job
+        if let p = priority.popLast() { j = p }
+        else if queueHead < queue.count { j = queue[queueHead]; queueHead += 1 }
+        else { j = takeFolderJob() }
+        active += 1
         return j
     }
     func isCancelled() -> Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
@@ -251,12 +347,59 @@ private final class State: @unchecked Sendable {
             pendingWork[Int(at)] -= 1
             while pendingWork[Int(at)] == 0 && at > 0 {
                 let p = parent[Int(at)]
+                if p == 0 { recordTopFinished(at) }
                 pendingWork[Int(p)] -= 1
                 at = p
             }
         }
-        if queueHead == queue.count && active == 0 { done = true }
+        if !hasQueued && active == 0 { done = true }
         lock.broadcast(); lock.unlock()
+    }
+    // Copies a finished folder's rows. A finished subtree never changes, so the lock is taken per chunk and released between chunks.
+    func folderRows(_ id: Int32) -> FolderRows? {
+        let chunk = 50_000
+        lock.lock()
+        guard liveEnabled, id >= 0, Int(id) < parent.count, flags[Int(id)].contains(.isDir), pendingWork[Int(id)] == 0 else {
+            lock.unlock(); return nil
+        }
+        let rootPath = id == 0 ? self.rootPath : relativePath(id)
+        lock.unlock()
+        var stack: [Int32] = [id], ids: [Int32] = []
+        while !stack.isEmpty {
+            lock.lock()
+            var n = 0
+            while n < chunk, let at = stack.popLast() {
+                ids.append(at); stack.append(contentsOf: childIDs[Int(at)]); n += 1
+            }
+            lock.unlock()
+        }
+        ids.sort()
+        var rows = FolderRows(rootPath: rootPath, ids: ids, parent: [], isDir: [], flags: [], counted: [], priv: [], logical: [], files: [], mod: [],
+                              device: [], inode: [], linkCount: [], extensionID: [], extensionNames: [:], nameOffset: [], nameLength: [], names: [],
+                              limitations: [], volumeUsed: 0)
+        var start = 0
+        while start < ids.count {
+            let end = min(start + chunk, ids.count)
+            lock.lock()
+            for id in ids[start..<end] {
+                let i = Int(id)
+                rows.parent.append(parent[i]); rows.isDir.append(flags[i].contains(.isDir)); rows.flags.append(flags[i])
+                rows.counted.append(counted[i]); rows.priv.append(priv[i]); rows.logical.append(logical[i]); rows.files.append(files[i])
+                rows.mod.append(mod[i]); rows.device.append(device[i]); rows.inode.append(inode[i]); rows.linkCount.append(linkCount[i])
+                rows.nameOffset.append(Int32(rows.names.count)); rows.nameLength.append(lengths[i])
+                let a = Int(offsets[i])
+                rows.names.append(contentsOf: names[a..<(a + Int(lengths[i]))])
+                let e = extensionIDs[i]
+                rows.extensionID.append(e)
+                if e >= 0 && rows.extensionNames[e] == nil { rows.extensionNames[e] = extensionBytes[Int(e)] }
+            }
+            lock.unlock()
+            start = end
+        }
+        lock.lock()
+        rows.limitations = limitations.sorted(); rows.volumeUsed = volumeUsed
+        lock.unlock()
+        return rows
     }
     func liveNode(_ id: Int32) -> LiveNode? {
         guard id >= 0, Int(id) < parent.count else { return nil }
@@ -325,11 +468,15 @@ private final class State: @unchecked Sendable {
             else {
                 if liveEnabled { pendingWork[Int(p)] += 1 }
                 let job = Job(id: id, path: path, key: key, firmlink: firmlink, rawPath: rawPath)
-                if priorityRoots.contains(where: { isDescendant(id, of: $0) }) { queue.insert(job, at: queueHead) }
+                if isPriority(id) {
+                    priority.append(job)
+                    if focus { _ = folderSlot(levelOne[Int(id)]) }
+                } else if focus { enqueueFolderJob(job, key: levelOne[Int(id)]) }
                 else { queue.append(job) }
                 lock.broadcast()
             }
             if liveEnabled && (flags[Int(id)].contains(.mountPointStopped) || flags[Int(id)].contains(.unreadable)) { pendingWork[Int(id)] = 0 }
+            if liveEnabled && p == 0 && pendingWork[Int(id)] == 0 { recordTopFinished(id) }
         } else { filesSeen += 1; if f.contains(.unreadable) { unreadable.append(id) } }
         progressTick += 1
         if progressTick & 4095 == 0, Date().timeIntervalSince(lastProgress) >= 0.25 {
@@ -380,18 +527,18 @@ public enum Scanner {
     public static func indexFits(_ count: Int, appending: Int = 0) -> Bool {
         count >= 0 && appending >= 0 && count <= Int(Int32.max) - appending
     }
-    public static func scan(root path: String, options: ScanOptions = ScanOptions(), progress: (@Sendable (ScanProgress) -> Void)? = nil, phase1: (@MainActor @Sendable (FileTree) -> Void)? = nil, live: (@MainActor @Sendable (LiveScan) -> Void)? = nil, phase2Progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> FileTree {
-        guard options.includePrivateSize && options.twoPhase else { return try await scanSingle(root: path, options: options, progress: progress, live: live) }
+    public static func scan(root path: String, options: ScanOptions = ScanOptions(), progress: (@Sendable (ScanProgress) -> Void)? = nil, phase1: (@MainActor @Sendable (FileTree) -> Void)? = nil, live: (@MainActor @Sendable (LiveScan) -> Void)? = nil, phase2Progress: (@Sendable (Int, Int) -> Void)? = nil, focusTopFolders: Bool = true) async throws -> FileTree {
+        guard options.includePrivateSize && options.twoPhase else { return try await scanSingle(root: path, options: options, progress: progress, live: live, focus: focusTopFolders) }
         var quick = options
         quick.includePrivateSize = false
-        let first = try await scanSingle(root: path, options: quick, progress: progress, live: live)
+        let first = try await scanSingle(root: path, options: quick, progress: progress, live: live, focus: focusTopFolders)
         try Task.checkCancellation()
         await phase1?(first)
         try Task.checkCancellation()
         if first.limitations.contains(where: { $0.contains("getattrlistbulk unsupported") }) { return first }
         return try await enrich(first, options: options, progress: phase2Progress)
     }
-    private static func scanSingle(root path: String, options: ScanOptions, progress: (@Sendable (ScanProgress) -> Void)?, live: (@MainActor @Sendable (LiveScan) -> Void)?) async throws -> FileTree {
+    private static func scanSingle(root path: String, options: ScanOptions, progress: (@Sendable (ScanProgress) -> Void)?, live: (@MainActor @Sendable (LiveScan) -> Void)?, focus: Bool) async throws -> FileTree {
         let normalized = path == "/" ? "/" : String(path.drop(while: { $0 == "/" })).isEmpty ? path : (path.hasSuffix("/") ? String(path.dropLast()) : path)
         let fd = open(normalized, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw ScanError.cannotOpen(normalized, errno) }
@@ -405,7 +552,7 @@ public enum Scanner {
         }
         let used = volumeUsedBytes(root: normalized)
         guard used > 0 else { close(fd); throw ScanError.cannotOpen(normalized, EIO) }
-        let state = State(path: normalized, fd: fd, device: UInt64(st.st_dev), dataDevice: dataDevice, inode: st.st_ino, volumeUsed: used, options: options, progress: progress, liveEnabled: live != nil)
+        let state = State(path: normalized, fd: fd, device: UInt64(st.st_dev), dataDevice: dataDevice, inode: st.st_ino, volumeUsed: used, options: options, progress: progress, liveEnabled: live != nil, focus: focus)
         await live?(LiveScan(state))
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -598,24 +745,30 @@ private func fallback(_ fd: Int32, _ job: Job, _ s: State) {
     }
 }
 
-private func finish(_ s: State) -> FileTree {
-    let n = s.parent.count
-    var counted = s.counted
+private struct Rollup {
+    var counted: [Int64], priv: [Int64], logical: [Int64], files: [Int64]
+    var largestNode: [Int32], children: [Int32], first: [Int32], counts: [Int32]
+}
+
+// Sums every node into its ancestors and orders children by size. Shared by the whole-scan tree and folder trees.
+private func rollUp(parent: [Int32], isDir: [Bool], counted own: [Int64], priv ownPriv: [Int64], logical ownLogical: [Int64], files ownFiles: [Int64]) -> Rollup {
+    let n = parent.count
+    var counted = own, priv = ownPriv, logical = ownLogical, files = ownFiles
     var childLists = Array(repeating: [Int32](), count: n)
-    for i in 1..<n { childLists[Int(s.parent[i])].append(Int32(i)) }
+    for i in 1..<n { childLists[Int(parent[i])].append(Int32(i)) }
     var order: [Int32] = [0], idx = 0
     while idx < order.count { order.append(contentsOf: childLists[Int(order[idx])]); idx += 1 }
     var largestNode = [Int32](repeating: -1, count: n)
     for id in order.reversed() where id != 0 {
-        let p = Int(s.parent[Int(id)])
-        if !s.flags[Int(id)].contains(.isDir) { largestNode[Int(id)] = id }
-        let candidate = s.flags[Int(id)].contains(.isDir) ? largestNode[Int(id)] : id
+        let p = Int(parent[Int(id)])
+        if !isDir[Int(id)] { largestNode[Int(id)] = id }
+        let candidate = isDir[Int(id)] ? largestNode[Int(id)] : id
         if candidate >= 0 {
             let old = largestNode[p]
             if old < 0 || counted[Int(candidate)] > counted[Int(old)] { largestNode[p] = candidate }
         }
-        counted[p] += counted[Int(id)]; s.priv[p] += s.priv[Int(id)]
-        s.logical[p] += s.logical[Int(id)]; s.files[p] += s.files[Int(id)]
+        counted[p] += counted[Int(id)]; priv[p] += priv[Int(id)]
+        logical[p] += logical[Int(id)]; files[p] += files[Int(id)]
     }
     var children: [Int32] = [], first = Array(repeating: Int32(0), count: n), counts = Array(repeating: Int32(0), count: n)
     for i in 0..<n {
@@ -623,24 +776,74 @@ private func finish(_ s: State) -> FileTree {
         first[i] = Int32(children.count); counts[i] = Int32(childLists[i].count)
         children.append(contentsOf: childLists[i])
     }
-    var extBytes = [Int64](repeating: 0, count: s.extensionBytes.count)
-    var extFiles = [Int64](repeating: 0, count: s.extensionBytes.count)
-    for i in 1..<n where s.extensionIDs[i] >= 0 {
-        let e = Int(s.extensionIDs[i]); extBytes[e] += counted[i]; extFiles[e] += 1
-    }
-    let sorted = s.extensionBytes.indices.sorted { extBytes[$0] > extBytes[$1] }
-    var rank = [Int32](repeating: -1, count: sorted.count)
-    for (position, id) in sorted.enumerated() { rank[id] = Int32(position) }
-    let extIndex = s.extensionIDs.map { $0 < 0 ? -1 : rank[Int($0)] }
-    let largestFileType = largestNode.map { $0 < 0 ? Int32(-1) : extIndex[Int($0)] }
-    let extensions = sorted.map { id in ExtensionTotal(name: String(decoding: s.extensionBytes[id], as: UTF8.self), bytes: extBytes[id], files: extFiles[id]) }
-    var tree = FileTree(rootPath: s.rootPath, parent: s.parent, device: s.device, inode: s.inode, linkCount: s.linkCount, firstChild: first, childCount: counts, countedSize: counted, privateSize: s.priv, logicalSize: s.logical, fileCount: s.files, modTime: s.mod, extensionIndex: extIndex, largestFileType: largestFileType, flags: s.flags, nameOffset: s.offsets, nameLength: s.lengths, names: s.names, children: children, extensions: extensions, unreadablePaths: [], limitations: s.limitations.sorted(), volumeUsedBytes: s.volumeUsed, filesSeen: s.filesSeen, dirsSeen: s.dirsSeen, largestFiles: [])
+    return Rollup(counted: counted, priv: priv, logical: logical, files: files, largestNode: largestNode, children: children, first: first, counts: counts)
+}
+
+// Ranks extensions: `priority` indices first (in that order), the rest by bytes. `ids` holds one extension index per node, -1 for none.
+private func extensionTable(ids: [Int32], counted: [Int64], names: [[UInt8]], priority: [Int]) -> (extensions: [ExtensionTotal], index: [Int32]) {
+    var bytes = [Int64](repeating: 0, count: names.count), files = [Int64](repeating: 0, count: names.count)
+    for (i, id) in ids.enumerated() where id >= 0 { bytes[Int(id)] += counted[i]; files[Int(id)] += 1 }
+    let preferred = Set(priority)
+    let order = priority + names.indices.filter { !preferred.contains($0) }.sorted { bytes[$0] > bytes[$1] }
+    var rank = [Int32](repeating: -1, count: names.count)
+    for (position, id) in order.enumerated() { rank[id] = Int32(position) }
+    let index = ids.map { $0 < 0 ? Int32(-1) : rank[Int($0)] }
+    let extensions = order.map { id in ExtensionTotal(name: String(decoding: names[id], as: UTF8.self), bytes: bytes[id], files: files[id]) }
+    return (extensions, index)
+}
+
+private func finish(_ s: State) -> FileTree {
+    let isDir = s.flags.map { $0.contains(.isDir) }
+    let r = rollUp(parent: s.parent, isDir: isDir, counted: s.counted, priv: s.priv, logical: s.logical, files: s.files)
+    let table = extensionTable(ids: s.extensionIDs, counted: r.counted, names: s.extensionBytes, priority: [])
+    let extIndex = table.index
+    let largestFileType = r.largestNode.map { $0 < 0 ? Int32(-1) : extIndex[Int($0)] }
+    var tree = FileTree(rootPath: s.rootPath, parent: s.parent, device: s.device, inode: s.inode, linkCount: s.linkCount, firstChild: r.first, childCount: r.counts, countedSize: r.counted, privateSize: r.priv, logicalSize: r.logical, fileCount: r.files, modTime: s.mod, extensionIndex: extIndex, largestFileType: largestFileType, flags: s.flags, nameOffset: s.offsets, nameLength: s.lengths, names: s.names, children: r.children, extensions: table.extensions, unreadablePaths: [], limitations: s.limitations.sorted(), volumeUsedBytes: s.volumeUsed, filesSeen: s.filesSeen, dirsSeen: s.dirsSeen, largestFiles: [])
     let paths = s.unreadable.map { tree.path(of: $0) }
     let largest = tree.topFiles(limit: 100)
-    tree = FileTree(rootPath: s.rootPath, parent: s.parent, device: s.device, inode: s.inode, linkCount: s.linkCount, firstChild: first, childCount: counts, countedSize: counted, privateSize: s.priv, logicalSize: s.logical, fileCount: s.files, modTime: s.mod, extensionIndex: extIndex, largestFileType: largestFileType, flags: s.flags, nameOffset: s.offsets, nameLength: s.lengths, names: s.names, children: children, extensions: extensions, unreadablePaths: paths, limitations: s.limitations.sorted(), volumeUsedBytes: s.volumeUsed, filesSeen: s.filesSeen, dirsSeen: s.dirsSeen, largestFiles: largest)
+    tree = FileTree(rootPath: s.rootPath, parent: s.parent, device: s.device, inode: s.inode, linkCount: s.linkCount, firstChild: r.first, childCount: r.counts, countedSize: r.counted, privateSize: r.priv, logicalSize: r.logical, fileCount: r.files, modTime: s.mod, extensionIndex: extIndex, largestFileType: largestFileType, flags: s.flags, nameOffset: s.offsets, nameLength: s.lengths, names: s.names, children: r.children, extensions: table.extensions, unreadablePaths: paths, limitations: s.limitations.sorted(), volumeUsedBytes: s.volumeUsed, filesSeen: s.filesSeen, dirsSeen: s.dirsSeen, largestFiles: largest)
     return tree
 }
 
+// Rows of one finished folder, copied under the lock. Index 0 is the folder; ids are ascending, so parents come first.
+private struct FolderRows {
+    var rootPath: String, ids: [Int32], parent: [Int32], isDir: [Bool], flags: [NodeFlags]
+    var counted: [Int64], priv: [Int64], logical: [Int64], files: [Int64], mod: [Int64]
+    var device: [UInt64], inode: [UInt64], linkCount: [UInt32]
+    var extensionID: [Int32], extensionNames: [Int32: [UInt8]]
+    var nameOffset: [Int32], nameLength: [Int32], names: [UInt8]
+    var limitations: [String], volumeUsed: Int64
+}
+
+// Builds the folder's tree from the copied rows. Runs outside the lock.
+private func buildFolderTree(_ rows: FolderRows, typeOrder: [String]) -> FileTree {
+    var local: [Int32: Int32] = [:]
+    for (i, id) in rows.ids.enumerated() { local[id] = Int32(i) }
+    let parent: [Int32] = rows.parent.indices.map { i in i == 0 ? -1 : local[rows.parent[i]]! }
+    var nameIndex: [[UInt8]: Int32] = [:], localNames: [[UInt8]] = [], priority: [Int] = []
+    for type in typeOrder {
+        let bytes = Array(type.lowercased().utf8)
+        guard nameIndex[bytes] == nil else { continue }
+        nameIndex[bytes] = Int32(localNames.count); priority.append(localNames.count); localNames.append(bytes)
+    }
+    let extensionIDs: [Int32] = rows.extensionID.map { id in
+        guard id >= 0 else { return -1 }
+        let bytes = rows.extensionNames[id]!
+        if let known = nameIndex[bytes] { return known }
+        let k = Int32(localNames.count); nameIndex[bytes] = k; localNames.append(bytes)
+        return k
+    }
+    let r = rollUp(parent: parent, isDir: rows.isDir, counted: rows.counted, priv: rows.priv, logical: rows.logical, files: rows.files)
+    let table = extensionTable(ids: extensionIDs, counted: r.counted, names: localNames, priority: priority)
+    let largestFileType = r.largestNode.map { $0 < 0 ? Int32(-1) : table.index[Int($0)] }
+    let dirCount = rows.isDir.filter { $0 }.count
+    func make(_ unreadablePaths: [String], _ largest: [Int32]) -> FileTree {
+        FileTree(rootPath: rows.rootPath, parent: parent, device: rows.device, inode: rows.inode, linkCount: rows.linkCount, firstChild: r.first, childCount: r.counts, countedSize: r.counted, privateSize: r.priv, logicalSize: r.logical, fileCount: r.files, modTime: rows.mod, extensionIndex: table.index, largestFileType: largestFileType, flags: rows.flags, nameOffset: rows.nameOffset, nameLength: rows.nameLength, names: rows.names, children: r.children, extensions: table.extensions, unreadablePaths: unreadablePaths, limitations: rows.limitations, volumeUsedBytes: rows.volumeUsed, filesSeen: Int64(rows.isDir.count - dirCount), dirsSeen: Int64(dirCount), largestFiles: largest)
+    }
+    let draft = make([], [])
+    let unreadable = rows.flags.indices.filter { rows.flags[$0].contains(.unreadable) }.map { draft.path(of: Int32($0)) }
+    return make(unreadable, draft.topFiles(limit: 100))
+}
 private final class Enrichment: @unchecked Sendable {
     struct Update { let id: Int32; let size: Int64; let privateBytes: Int64; let flags: NodeFlags }
     let tree: FileTree
