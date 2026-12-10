@@ -110,6 +110,10 @@ if [[ -f build/release/MacDiskStats.app/Contents/MacOS/MacDiskStats ]]; then
 else
   record 'release binary exists' 1
 fi
+scripts/build.sh store > build/test-store-build.log 2>&1
+record 'store swiftc build' $?
+scripts/check-store-build.sh build/store/FullDiskStats.app > build/test-store-check.log 2>&1
+record 'store bundle checks' $?
 scripts/test-runner-failures.sh > build/test-runner-failures.log 2>&1
 runnerExit=$?
 cat build/test-runner-failures.log

@@ -12,6 +12,13 @@ export CLANG_MODULE_CACHE_PATH="$(cd "$out/module-cache" && pwd)"
 start=$SECONDS
 if [[ "$mode" == store ]]; then
   # Mac App Store build: DiskCore and the app only, release flags plus -D STORE.
+  # A real signing identity without its provisioning profile fails the upload (ITMS-90287), so stop first.
+  if [[ -n "${MDS_STORE_SIGN_ID:-}" ]]; then
+    if [[ -z "${MDS_STORE_PROFILE:-}" || ! -f "${MDS_STORE_PROFILE:-}" ]]; then
+      echo 'Mac App Store provisioning profile is required when MDS_STORE_SIGN_ID is set: set MDS_STORE_PROFILE to the .provisionprofile file' >&2
+      exit 2
+    fi
+  fi
   store_opt=(-O -wmo -D STORE)
   swiftc -swift-version 6 -target arm64-apple-macos15.0 -module-cache-path "$CLANG_MODULE_CACHE_PATH" "${store_opt[@]}" -parse-as-library -emit-module -emit-object -module-name DiskCore Sources/DiskCore/*.swift -emit-module-path "$out/DiskCore.swiftmodule" -o "$out/DiskCore.o"
   libtool -static -o "$out/libDiskCore.a" "$out/DiskCore.o"
@@ -59,6 +66,11 @@ if [[ "$mode" == store ]]; then
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
 <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Yi Li</string>
+<key>NSDesktopFolderUsageDescription</key><string>FullDiskStats reads file names and sizes in your Desktop folder to show what uses space. It never changes or uploads them.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>FullDiskStats reads file names and sizes in your Documents folder to show what uses space. It never changes or uploads them.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>FullDiskStats reads file names and sizes in your Downloads folder to show what uses space. It never changes or uploads them.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>FullDiskStats reads file names and sizes in your removable volumes to show what uses space. It never changes or uploads them.</string>
+<key>NSNetworkVolumesUsageDescription</key><string>FullDiskStats reads file names and sizes in your network volumes to show what uses space. It never changes or uploads them.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
@@ -66,6 +78,8 @@ PLIST
   cp Resources/AppIcon.icns "$store_app/Contents/Resources/AppIcon.icns"
   cp Resources/PrivacyInfo.xcprivacy "$store_app/Contents/Resources/PrivacyInfo.xcprivacy"
   if [[ -n "${MDS_STORE_PROFILE:-}" ]]; then cp "$MDS_STORE_PROFILE" "$store_app/Contents/embedded.provisionprofile"; fi
+  # Quarantine and other copied attributes must not reach the upload (ITMS-91109).
+  xattr -cr "$store_app"
   if [[ -n "${MDS_STORE_SIGN_ID:-}" ]]; then
     # A real identity needs the team and application identifiers in a generated copy of the entitlements.
     team="${MDS_TEAM_ID:?MDS_TEAM_ID is required when MDS_STORE_SIGN_ID is set}"
