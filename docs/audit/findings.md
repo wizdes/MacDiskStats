@@ -82,3 +82,13 @@ WM = Main.swift at live-wiring commit d0fac7c (merged); SC = Scanner.swift.
 | P10 | each tick snapshots children of up to 48 top folders under lock (tick 989-1387 ms on flat fixture; step 1 9.0 s vs 5.7 s) — calm view doesn't need them at zoom 0 | WM:762; SC:96-122 | m5-live-speed | fixed (speed fixes 7eaf500) |
 | P11 | updateStatus sets path bar URL every tick (LaunchServices on main); types.reloadData every tick | WM:805 | m5-live-speed | path bar fixed; types reload follow-up |
 | P12 | no test gates tick/apply/peak memory | Tests | m5-live-speed (add an apply-time budget check on a wide fixture) | follow-up |
+
+## Re-audit (Fable, 2026-12-10, HEAD af03dd5)
+| # | Finding | Where | Fix task | Status |
+|---|---|---|---|---|
+| A1 | BLOCKER crash: Dictionary(uniqueKeysWithValues:) on type names; NFC/NFD "café" or invalid UTF-8 collapse to one key ("Duplicate values for key"). Same trap on main in MapView:215 | Main.swift:811,888; MapView.swift:215 | m5-reaudit-fixes | open |
+| A2 | failed scan leaves blank window with no control (finishFailedScan never calls updateEmptyState); store: permission fail + cancelled panel same | Main.swift:688,457 | m5-reaudit-fixes | open |
+| A3 | endless re-ask panel on a folder that truly cannot be read (EACCES) | Main.swift:705 | m5-reaudit-fixes | open |
+| A4 | tick after a folder finishes copies all finished folders' children under the lock (39 ms per 200k nodes); liveRows keeps them | Main.swift:835-836 | m5-reaudit-fixes | open |
+| A5 | low: Top 100 keeps old ids between startScan and step 1 publish; hover overwrites "Scan stopped." and Frees "–" has no reason; ⌘↑/⌘Return swallowed while the folder panel is open | Main.swift:1354,1471,177-178 | m5-reaudit-fixes | open |
+| A6 | tests that pass if fixes are reverted: U2 row-0 check vacuous under 6 volumes; FAT check asserts size not Frees | Tests | m5-reaudit-fixes | open |
