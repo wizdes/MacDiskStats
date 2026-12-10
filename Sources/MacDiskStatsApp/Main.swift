@@ -834,13 +834,15 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let calmStep = model.readingTopFolder() != nil
         let calmTypesDue = calmStep && finishedCount != calmTypesCount
         let calmTypeIDs = calmTypesDue ? model.finishedTopFolders().map(\.id) : []
-        let ids = Array(Set([Int32(0), zoomNode] + expanded + previewIDs + calmTypeIDs))
+        let ids = Array(Set([Int32(0), zoomNode] + expanded + previewIDs))
+        // Map types are read for the rows above and for finished folders whose type sums feed the calm list.
+        let typeIDs = Array(Set(ids + calmTypeIDs))
         let oldRows = liveRows
         #if DEBUG
         e2eRefreshAfterCapture?()
         #endif
         let (frame, preparedRows, changed) = await Task.detached(priority: .userInitiated) { () -> (LiveSnapshot, [Int32: [LiveNode]], Bool) in
-            let frame = model.snapshot(childrenOf: ids)
+            let frame = model.snapshot(childrenOf: ids, mapTypesOf: typeIDs)
             var prepared: [Int32: [LiveNode]] = [:]
             var changed = false
             for id in ids {
