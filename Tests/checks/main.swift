@@ -173,6 +173,7 @@ do {
 let extended = await runExtendedChecks(base: base)
 checks += extended.tests
 failures += extended.failures
+let scanColumns = runScanColumnsChecks(); checks += scanColumns.tests; failures += scanColumns.failures
 print("checks \(checks), failed \(failures)")
 let cleanup = Process()
 cleanup.executableURL = URL(fileURLWithPath: "/bin/rm")
