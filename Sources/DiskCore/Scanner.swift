@@ -59,6 +59,10 @@ public struct LiveSnapshot: Sendable {
     public let filesSeen: Int64
     public let volumeUsedBytes: Int64
     public let mapTypes: [Int32: [ExtensionTotal]]
+    // Finished top folders in finish order, built off the main thread.
+    public let finished: [FinishedFolder]
+    // Up to 6 type names with the largest bytes across finished top folders, largest first.
+    public let topTypeNames: [String]
 }
 
 // Reads copy only the requested rows. State's existing lock protects every field.
@@ -67,6 +71,10 @@ public final class LiveScan: @unchecked Sendable {
     fileprivate init(_ state: State) { self.state = state }
     public var volumeUsedBytes: Int64 { state.volumeUsed }
     public var rootPath: String { state.rootPath }
+    public var finishedTopFolderCount: Int {
+        state.lock.lock(); defer { state.lock.unlock() }
+        return state.topFinished.count
+    }
     public var completedDirectories: Int {
         state.lock.lock(); defer { state.lock.unlock() }
         return state.completedDirectories
@@ -120,8 +128,28 @@ public final class LiveScan: @unchecked Sendable {
         }
         var nodes: [Int32: LiveNode] = [:]
         for rows in children.values { for node in rows { nodes[node.id] = node } }
+        var finished: [FinishedFolder] = []
+        finished.reserveCapacity(state.topFinished.count)
+        for (order, id) in state.topFinished.enumerated() {
+            guard let node = state.liveNode(id) else { continue }
+            finished.append(FinishedFolder(id: id, name: node.name, bytes: node.bytes, order: order))
+        }
+        // Type sums over finished top folders: keep the 6 largest without sorting everything.
+        var typeSums: [Int32: Int64] = [:]
+        for folder in finished {
+            for (key, bytes) in state.mapBytes[folder.id] ?? [:] { typeSums[key, default: 0] += bytes }
+        }
+        var best: [(name: String, bytes: Int64)] = []
+        for (key, bytes) in typeSums {
+            let name = String(decoding: state.extensionBytes[Int(key)], as: UTF8.self)
+            if best.count == 6, let last = best.last, bytes < last.bytes || (bytes == last.bytes && name >= last.name) { continue }
+            let at = best.firstIndex { $0.bytes < bytes || ($0.bytes == bytes && $0.name > name) } ?? best.count
+            best.insert((name: name, bytes: bytes), at: at)
+            if best.count > 6 { best.removeLast() }
+        }
         return LiveSnapshot(children: children, nodes: nodes, extensions: extensions, countedBytes: state.runningBytes,
-                            filesSeen: state.filesSeen, volumeUsedBytes: state.volumeUsed, mapTypes: mapTypes)
+                            filesSeen: state.filesSeen, volumeUsedBytes: state.volumeUsed, mapTypes: mapTypes,
+                            finished: finished, topTypeNames: best.map(\.name))
     }
     // Top folders (direct child directories of the root) whose whole subtree is done, in finish order.
     public func finishedTopFolders() -> [FinishedFolder] {
@@ -150,23 +178,27 @@ public final class LiveScan: @unchecked Sendable {
         guard id >= 0, Int(id) < state.parent.count else { return }
         state.priorityRoots.insert(id)
         // Queued jobs under id move to the priority stack, in their current order (first popped first).
+        // A job under a top folder has that folder's key, so only that focus queue can hold it (the root's key -1 means every queue).
         var moved: [Job] = []
         if state.focus {
-            for k in state.folderKeys.indices {
+            let key = state.levelOne[Int(id)]
+            let slots = key >= 0 ? [state.folderIndex[key]].compactMap { $0 } : Array(state.folderKeys.indices)
+            for k in slots {
                 let pending = state.folderQueues[k][state.folderHeads[k]...]
-                let matched = pending.filter { state.isDescendant($0.id, of: id) }
+                var matched: [Job] = [], rest: [Job] = []
+                for job in pending { if state.isDescendant(job.id, of: id) { matched.append(job) } else { rest.append(job) } }
                 guard !matched.isEmpty else { continue }
                 moved += matched
-                let rest = pending.filter { !state.isDescendant($0.id, of: id) }
-                state.folderQueues[k] = Array(rest)
+                state.folderQueues[k] = rest
                 state.folderHeads[k] = 0
                 state.folderQueued -= matched.count
             }
         }
         let pending = state.queue[state.queueHead...]
-        moved += pending.filter { state.isDescendant($0.id, of: id) }
-        let rest = pending.filter { !state.isDescendant($0.id, of: id) }
-        state.queue = Array(rest)
+        var matched: [Job] = [], rest: [Job] = []
+        for job in pending { if state.isDescendant(job.id, of: id) { matched.append(job) } else { rest.append(job) } }
+        moved += matched
+        state.queue = rest
         state.queueHead = 0
         state.priority.append(contentsOf: moved.reversed())
         state.lock.broadcast()
