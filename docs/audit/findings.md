@@ -54,8 +54,8 @@ Review-notes sentences from this lens are kept for M6.
 |---|---|---|---|---|
 | C1 | BLOCKER one folder removed/locked/replaced between steps fails all of step 2 (cannotOpen root, EIO) | Scanner.swift:992-996,1028,1088 | m5-scanner-fixes | fixed (scanner fixes) |
 | C2 | BLOCKER 1200-deep folder chain overflows Treemap.layout recursion (SIGBUS) | Treemap.swift:128,181 | m5-scanner-fixes | fixed (scanner fixes) |
-| C3 | Frees 0 B on every row of non-APFS volumes (exFAT, HFS+, FAT) after step 2 | Scanner.swift step 2 | m5-scanner-fixes | open |
-| C4 | FAT: every file 0 bytes in step 1 (alloc 0, total > 0); blank map | Scanner.swift:694,422 | m5-scanner-fixes | open |
+| C3 | Frees 0 B on every row of non-APFS volumes (exFAT, HFS+, FAT) after step 2 | Scanner.swift step 2 | m5-scanner-fixes | fixed (non-APFS fixes) |
+| C4 | FAT: every file 0 bytes in step 1 (alloc 0, total > 0); blank map | Scanner.swift:694,422 | m5-scanner-fixes | fixed (non-APFS fixes) |
 | C5 | Paths past PATH_MAX: each folder re-walks from root (1200 deep 3.3 min) | Scanner.swift:619-620 | m5-scanner-fixes | fixed 752ce35 |
 | C6 | Hard-link/clone owner random per scan; folder sizes jump between rescans | Scanner.swift:426,430,908-910 | m5-scanner-fixes | fixed 752ce35 |
 | C7 | Symlink root (/tmp) refused, O_NOFOLLOW | Scanner.swift:543 | m5-scanner-fixes | fixed (scanner fixes) |
