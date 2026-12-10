@@ -212,6 +212,11 @@ import DiskCore
             verify("FAT tiny file counts at least one block", tree.countedSize[0] >= 300_003)
         }
     } catch { fail("FAT file sizes", error) }
+    // C4: a file that reports 0 allocated bytes but has data counts its logical size; reported allocation is kept.
+    verify("zero allocation with data counts the logical size", Scanner.allocationFallback(allocated: 0, logical: 300_000, cloneVolume: false) == 300_000)
+    verify("reported allocation is kept", Scanner.allocationFallback(allocated: 4096, logical: 3, cloneVolume: false) == 4096)
+    verify("zero allocation with no data stays 0", Scanner.allocationFallback(allocated: 0, logical: 0, cloneVolume: false) == 0)
+    verify("APFS zero allocation (dataless file) stays 0", Scanner.allocationFallback(allocated: 0, logical: 300_000, cloneVolume: true) == 0)
 
     return (tests, failures)
 }
