@@ -26,4 +26,5 @@ requirements="$(cd "$(dirname "$0")/.." && pwd)/Resources/store-requirements.pli
 productbuild --product "$requirements" --component "$app" /Applications --sign "$id" "$out"
 echo "PASS: built $out"
 echo 'Not uploaded. To upload later, run:'
-echo "xcrun altool --upload-package $out --type macos --apiKey <KEY_ID> --apiIssuer <ISSUER_ID>"
+echo "xcrun altool --validate-app -f $out -t macos --apiKey <KEY_ID> --apiIssuer <ISSUER_ID>"
+echo "xcrun altool --upload-package $out -t macos --apiKey <KEY_ID> --apiIssuer <ISSUER_ID> --apple-id <APP_APPLE_ID> --bundle-id dev.yili.FullDiskStats --bundle-short-version-string <VERSION> --bundle-version <BUILD_NUMBER>"

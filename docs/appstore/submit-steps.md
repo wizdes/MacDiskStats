@@ -70,7 +70,7 @@ xcrun altool --upload-package builds/FullDiskStats-1.2.0.pkg -t macos \
   --apple-id <APP_APPLE_ID> --bundle-id dev.yili.FullDiskStats \
   --bundle-short-version-string 1.2.0 --bundle-version 1
 ```
-`<APP_APPLE_ID>` is the number in App Store Connect → your app → App Information → General → Apple ID. Apple's altool help lists `--apple-id`, `--bundle-id` and the two version options as required for `--upload-package`. (The hint that `make-store-pkg.sh` prints leaves them out; use this command.)
+`<APP_APPLE_ID>` is the number in App Store Connect → your app → App Information → General → Apple ID. Apple's altool help lists `--apple-id`, `--bundle-id` and the two version options as required for `--upload-package`.
 
 **Option B, Transporter app** (free on the Mac App Store): sign in, drag `builds/FullDiskStats-1.2.0.pkg` in, click **Deliver**. It validates first.
 
