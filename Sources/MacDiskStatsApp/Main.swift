@@ -662,6 +662,9 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         makeSnapshotIfNeeded()
     }
     private static func isPermissionDenied(_ error: Error) -> Bool {
+        if let scanError = error as? Scanner.ScanError, case .cannotOpen(_, let code) = scanError {
+            return code == EPERM || code == EACCES
+        }
         let nsError = error as NSError
         if nsError.domain == NSPOSIXErrorDomain, nsError.code == Int(EPERM) || nsError.code == Int(EACCES) { return true }
         if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error { return isPermissionDenied(underlying) }
