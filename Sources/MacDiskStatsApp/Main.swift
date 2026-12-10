@@ -866,9 +866,10 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if maySort { lastSortedFinishedCount = finishedCount }
         let selectedLiveType = highlightedType.flatMap { id in id >= 0 && Int(id) < liveTypes.count ? liveTypes[Int(id)].name : nil }
         // The type list keeps its order between finish events; only a re-sort moves rows.
-        if calmStep {
+        if calmStep && finishedCount > 0 {
             // Between finishes the list keeps its rows, order and percentages; only a finish recomputes it.
-            if calmTypesDue {
+            // Before the first folder finishes there is nothing finished to count, so the running totals show instead of a blank list.
+            if calmTypesDue || calmTypesCount < 0 {
                 liveTypes = calmTypeTotals(frame, ids: calmTypeIDs, previous: liveTypes, sortByBytes: maySort)
                 calmTypesCount = finishedCount
                 calmTypeTotal = liveTypes.reduce(Int64(0)) { $0 + $1.bytes }
