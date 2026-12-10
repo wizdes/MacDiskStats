@@ -9,7 +9,7 @@
 | R4 | Full Disk Access banner shows on every / scan, button unexplained | Main.swift:1251-1275 | m5-main-fixes | open |
 | R5 | no NS…UsageDescription purpose strings (Desktop/Documents/Downloads/removable/network) | scripts/build.sh Info.plist | m5-store-packaging | fixed a0b40e1 |
 | R6 | Cancel leaves blank window with no control; reopen start sheet | Main.swift:350,365 | m5-main-fixes | open |
-| R7 | /private/tmp → /tmp path mismatch: grant key vs scan path, re-prompt loop | FolderAccess.swift:71, Main.swift:348,363 | m5-grant-path-keys | open |
+| R7 | /private/tmp → /tmp path mismatch: grant key vs scan path, re-prompt loop | FolderAccess.swift:71, Main.swift:348,363 | m5-grant-path-keys | fixed 10876c0 |
 | R8a | grantedPaths unused (start-sheet rows) | Main.swift | m2-grant-rows | fixed 98afeef |
 | R8b | privacy manifest: DDA9.1 and SystemBootTime may be unneeded | Resources/PrivacyInfo.xcprivacy | m5-store-packaging | fixed a0b40e1 |
 | R8c | app menu has only Quit (add About, Hide, Hide Others, Show All) | Main.swift buildMenu | m5-main-fixes | fixed a3abcd9 |
