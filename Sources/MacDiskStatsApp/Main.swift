@@ -66,6 +66,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var liveRows: [Int32: [LiveNode]] = [:]
     private var expandedIDs = Set<Int32>()
     private var liveTypes: [LiveType] = []
+    /// Paths whose permission failure already reopened the access panel once; a second failure shows the error instead of looping.
+    private var reaskedPaths: Set<String> = []
     private var liveFrame: LiveSnapshot?
     // Calm scan view (step 1): one column per finished top folder, images cached by folder id.
     private var pinnedTypes: [String] = []
@@ -710,7 +712,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if tree != nil { summary.stringValue = status.stringValue; fullStatusSummary = summary.stringValue; layoutStatusLine() }
         else { pathBar.isHidden = true; summary.isHidden = true; status.isHidden = false; pathItemNodes.removeAll(); layoutStatusLine() }
         #if STORE
-        if FolderAccess.isSandboxStore && Self.isPermissionDenied(error) { requestAccess(for: path) }
+        if FolderAccess.isSandboxStore && Self.isPermissionDenied(error) && reaskedPaths.insert(path).inserted { requestAccess(for: path) }
         else if presentAlert { showError("Could not scan \(path): \(error.localizedDescription)") }
         #else
         if presentAlert { showError("Could not scan \(path): \(error.localizedDescription)") }
@@ -729,6 +731,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     private func publishTree(_ result: FileTree, final: Bool) {
         let publishStarted = Date()
+        reaskedPaths.remove(result.rootPath)  // the path is readable now; a later failure may ask again
         defer {
             #if DEBUG
             if measureLive { print(String(format: "measure live %@ publish %.1f ms", final ? "phase2" : "phase1", Date().timeIntervalSince(publishStarted) * 1000)) }
