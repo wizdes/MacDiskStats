@@ -59,12 +59,12 @@ Review-notes sentences from this lens are kept for M6.
 | C5 | Paths past PATH_MAX: each folder re-walks from root (1200 deep 3.3 min) | Scanner.swift:619-620 | m5-scanner-fixes | open |
 | C6 | Hard-link/clone owner random per scan; folder sizes jump between rescans | Scanner.swift:426,430,908-910 | m5-scanner-fixes | open |
 | C7 | Symlink root (/tmp) refused, O_NOFOLLOW | Scanner.swift:543 | m5-scanner-fixes | fixed (scanner fixes) |
-| C8 | Zero-used volume refused as EIO (autofs home) | Scanner.swift:554 | m5-scanner-fixes | open |
+| C8 | Zero-used volume refused as EIO (autofs home) | Scanner.swift:554 | m5-scanner-fixes | fixed 82612e8 |
 | C9 | Root ending in // fails step 2 | Scanner.swift:542,979 | m5-scanner-fixes | fixed (scanner fixes) |
-| C10 | Moved folder's old grant key never removed | FolderAccess.swift begin | m5-scanner-fixes | open |
+| C10 | Moved folder's old grant key never removed | FolderAccess.swift begin | m5-scanner-fixes | fixed 82612e8 |
 | C11 | Wrong limitation text after a file vanishes in step 2 | Scanner.swift:1124 | m5-scanner-fixes | fixed (scanner fixes) |
 | C12 | snapshot(childrenOf:) holds the lock 46-62 ms per 100k rows | Scanner.swift:95-99 | m5-scanner-fixes (if cheap) / follow-up | open |
-| C13 | Uncertain: cancel may mark half-read folders finished; lossy UTF-8 root path in folderRows; ScanColumns overflow when gaps exceed width | Scanner.swift:564,647,518; ScanColumns.swift:62-80 | m5-scanner-fixes | open |
+| C13 | Uncertain: cancel may mark half-read folders finished; lossy UTF-8 root path in folderRows; ScanColumns overflow when gaps exceed width | Scanner.swift:564,647,518; ScanColumns.swift:62-80 | m5-scanner-fixes | cancel and gaps fixed 82612e8; raw-byte root path open |
 
 ## Lens: speed and memory (Fable, 2026-12-09)
 WM = Main.swift at live-wiring commit d0fac7c (merged); SC = Scanner.swift.
