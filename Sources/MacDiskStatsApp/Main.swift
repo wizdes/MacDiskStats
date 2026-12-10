@@ -49,6 +49,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var emptyStateButton: NSButton?
     private var pathBar: NSPathControl!
     private var pathItemNodes: [ObjectIdentifier: Int32] = [:]
+    private var lastPathIDs: [Int32] = []
     private var fullStatusSummary = ""
     private var summary: NSTextField!
     private var estimateNote: NSTextField!
@@ -1485,6 +1486,12 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     private func setPathItems(ids: [Int32], urls: [URL], directories: [Bool]) {
         guard let last = urls.last else { return }
+        // Same path as the last update: the items and their icons are already right, so skip the rebuild.
+        if ids == lastPathIDs, pathBar.url == last, pathBar.pathItems.count == ids.count, pathItemNodes.count == ids.count {
+            pathBar.isHidden = false
+            return
+        }
+        lastPathIDs = ids
         pathBar.url = last
         let items = Array(pathBar.pathItems.suffix(ids.count))
         pathBar.pathItems = items
@@ -1868,6 +1875,16 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             self.selectedNode = nil; self.zoomNode = 0
             clickedPhaseTwo = clickPathItem(at: 1)
             check("bug: phase two path click selects and zooms", clickedPhaseTwo && self.checkingSharedFiles && self.selectedNode == liveFolder && self.zoomNode == liveFolder)
+            // Frees stays "–" until step 2 (shared-files check) finishes; the scan is still running here.
+            let freesColumn = self.outline.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("Frees"))
+            let freesText = (self.outlineView(self.outline, viewFor: freesColumn, item: NSNumber(value: 0)) as? NSTableCellView)?.textField?.stringValue
+            check("bug: Frees shows – before step 2 finishes", self.isScanning && !self.sharedFilesChecked && freesText == "–")
+            // Esc with the Top 100 window key must not cancel the scan.
+            self.showLargest()
+            self.topWindow?.makeKeyAndOrderFront(nil)
+            let topKey = self.topWindow?.isKeyWindow == true
+            sendKey(53, "\u{1b}")
+            check("bug: Esc with Top 100 key does not cancel a scan", topKey && self.isScanning)
             if let selectedLiveExtension, let row = self.tree?.extensions.firstIndex(where: { $0.name == selectedLiveExtension }) {
                 self.types.deselectAll(nil)
                 self.highlightedType = nil
