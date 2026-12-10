@@ -808,7 +808,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private func calmTypeTotals(_ frame: LiveSnapshot, ids: [Int32], previous: [LiveType], sortByBytes: Bool) -> [LiveType] {
         var sums: [String: Int64] = [:]
         for id in ids { for total in frame.mapTypes[id] ?? [] { sums[total.name, default: 0] += total.bytes } }
-        let rank = Dictionary(uniqueKeysWithValues: previous.enumerated().map { ($0.element.name, $0.offset) })
+        let rank = Dictionary(previous.enumerated().map { ($0.element.name, $0.offset) }, uniquingKeysWith: { first, _ in first })
         let rows = sums.filter { $0.value > 0 }.map { LiveType(name: $0.key, bytes: $0.value) }
         return rows.sorted { a, b in
             let ra = sortByBytes ? 0 : (rank[a.name] ?? Int.max), rb = sortByBytes ? 0 : (rank[b.name] ?? Int.max)
@@ -885,7 +885,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             calmTypesCount = -1; calmTypeTotal = nil
             var orderedTypes = frame.extensions
             if !maySort, !liveTypes.isEmpty {
-                let rank = Dictionary(uniqueKeysWithValues: liveTypes.enumerated().map { ($0.element.name, $0.offset) })
+                let rank = Dictionary(liveTypes.enumerated().map { ($0.element.name, $0.offset) }, uniquingKeysWith: { first, _ in first })
                 orderedTypes.sort { (rank[$0.name] ?? Int.max) < (rank[$1.name] ?? Int.max) }
             }
             liveTypes = orderedTypes.map { LiveType(name: $0.name, bytes: $0.bytes) }

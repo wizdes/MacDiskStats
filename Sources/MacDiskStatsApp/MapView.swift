@@ -212,7 +212,7 @@ import DiskCore
         guard !visible.isEmpty || remainder > 0 else { clearPreview(); return }
         func visibleBytes(_ item: LiveNode) -> Int64 { max(item.bytes, mapTypes[item.id]?.reduce(0) { $0 + $1.bytes } ?? 0, 1) }
         let sum = visible.reduce(Double(remainder)) { $0 + Double(visibleBytes($1)) }
-        let colors = Dictionary(uniqueKeysWithValues: extensions.enumerated().map { ($0.element.name, $0.offset) })
+        let colors = Dictionary(extensions.enumerated().map { ($0.element.name, $0.offset) }, uniquingKeysWith: { first, _ in first })
         var x: CGFloat = 0
         var boxes: [(CGRect, Int32)] = []
         var layers: [CALayer] = []
