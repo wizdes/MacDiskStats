@@ -44,6 +44,30 @@ import DiskCore
         verify("vanished file does not use the attributes text", !tree.limitations.contains { $0.contains("attributes") })
     } catch { fail("vanished file", error) }
 
+    // C6: one inode linked from three folders. The smallest path owns the bytes, and rescans agree.
+    do {
+        let root = base.appendingPathComponent("owner-links", isDirectory: true)
+        for name in ["a", "b", "c"] { try fm.createDirectory(at: root.appendingPathComponent(name, isDirectory: true), withIntermediateDirectories: true) }
+        let original = root.appendingPathComponent("c/x.bin")
+        try Data(repeating: 1, count: 100_000).write(to: original)
+        for name in ["a", "b"] {
+            guard link(original.path, root.appendingPathComponent("\(name)/x.bin").path) == 0 else { throw NSError(domain: "owner-links link", code: Int(errno)) }
+        }
+        var runs: [[Int64]] = []
+        for _ in 0..<5 {
+            let tree = try await Scanner.scan(root: root.path, options: ScanOptions(workers: 2))
+            var sizes: [Int64] = []
+            for name in ["a", "b", "c"] {
+                let folder = (1..<tree.parent.count).first { tree.parent[$0] == 0 && tree.path(of: Int32($0)).hasSuffix("/" + name) }
+                guard let folder else { throw NSError(domain: "owner-links folder", code: 0) }
+                sizes.append(tree.countedSize[folder])
+            }
+            runs.append(sizes)
+        }
+        verify("hard links: five scans give the same per-folder sizes", runs.allSatisfy { $0 == runs[0] })
+        verify("hard links: the smallest path (folder a) owns the bytes", runs[0][0] > 0 && runs[0][1] == 0 && runs[0][2] == 0)
+    } catch { fail("owner links", error) }
+
     // C2: a 1500-deep single-child chain lays out on a 512 KB thread stack.
     do {
         let root = base.appendingPathComponent("deep-chain", isDirectory: true)
@@ -62,7 +86,10 @@ import DiskCore
         let wrote = Data(repeating: 1, count: 8192).withUnsafeBytes { write(leaf, $0.baseAddress, 8192) }
         close(leaf); close(fd)
         guard wrote == 8192 else { throw NSError(domain: "deep-chain write", code: Int(errno)) }
+        let scanStarted = Date()
         let chain = try await Scanner.scan(root: root.path, options: ScanOptions(workers: 2, twoPhase: false))
+        // C5: a path past PATH_MAX is opened in runs, so the scan takes seconds, not minutes.
+        verify("1500-deep chain scans within 30 seconds", Date().timeIntervalSince(scanStarted) < 30)
         final class LayoutResult: @unchecked Sendable { var boxes = -1 }
         let result = LayoutResult()
         await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
