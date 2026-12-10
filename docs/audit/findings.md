@@ -17,3 +17,17 @@
 | R9 | test-all.sh never builds store mode or runs check-store-build.sh; checker misses arch, xattrs, exact entitlements | scripts/test-all.sh, check-store-build.sh | m5-store-packaging | fixed a0b40e1 |
 
 Review-notes sentences from this lens are kept for M6.
+
+## Lens: user experience (adversarial, 2026-12-09)
+| # | Finding | Where | Fix task | Status |
+|---|---|---|---|---|
+| X1 | Cancel/failure in step 2 shows Frees "0 B" on every row (false); Esc in Quick Look cancels the scan | Main.swift:148,583,791,998,1118; Scanner.swift:280 | m5-main-fixes | open |
+| X2 | ScanError not LocalizedError: "ScanError error 0" alerts; STORE re-ask never fires (same as R3) | Scanner.swift:379; Main.swift:589-596 | m5-main-fixes | open |
+| X3 | "Rescan Folder" rescans the whole root | Main.swift:1320 | m5-main-fixes (rename to make honest, or real subtree rescan) | open |
+| X4 | Cancel leaves blank window, only "No scan yet" text (same as R6) | Main.swift:365,380 | m5-main-fixes | open |
+| X5 | First scan asks twice; picking a subfolder in the panel silently scans it instead | Main.swift:368-381 | m5-main-fixes | open |
+| X6 | Missing About, Hide ⌘H, Close ⌘W, Minimize ⌘M, Window menu, Help; no reopen after main window closes (with R8c) | Main.swift:226 | m5-main-fixes | open |
+| X7 | Top 100 window: opens bottom-left; each ⌘L adds a window and old ones go blank; row click raises main window | Main.swift:1019,1051,1356 | m5-main-fixes | open |
+| X8 | Free uses volumeAvailableCapacity (no purgeable) vs Finder; "not counted" unexplained | Main.swift:506,1159 | m5-main-fixes | open |
+| X9 | Frees tooltip overpromises (Trash, snapshots) and sits on the whole header | Main.swift:423,635 | m5-main-fixes | open |
+| X10 | Low: Space doesn't close Quick Look; ⌘Space shortcut clashes with Spotlight; title "— /"; cancel text says folder after disk scan; "0 unreadable" always shown; Choose Folder panel has no message; README/screens say MacDiskStats; Top 100 window isReleasedWhenClosed | Main.swift various | m5-main-fixes / M6 | open |
