@@ -95,5 +95,40 @@ import DiskCore
         verify("symlink root scans through step 2", tree.countedSize[0] > 0 && tree.filesSeen == 1)
     } catch { fail("symlink root", error) }
 
+    // C13: gaps wider than the whole width are dropped, so no column or the stripe starts past the width.
+    do {
+        let finished = (0..<10).map { (id: Int32($0 + 1), bytes: Int64(100)) }
+        let layout = ScanColumns.layout(finished: finished, denominator: 1000, width: 10, gap: 2)
+        let edges = layout.columns.map { $0.x + $0.width } + [layout.stripe.x] + (layout.small.map { [$0.x + $0.width] } ?? [])
+        verify("scan columns with gaps wider than the width stay inside the width", edges.allSatisfy { $0 <= 10 + 1e-9 })
+        verify("scan columns with gaps wider than the width keep every big column", layout.columns.count == 10)
+    }
+
+    // C13: a cancel during step 1 must not report a half-read folder as finished.
+    do {
+        final class CancelBox: @unchecked Sendable {
+            let lock = NSLock()
+            var task: Task<FileTree, Error>?
+            func cancelOnce() { let t = lock.withLock { task }; t?.cancel() }
+            func set(_ t: Task<FileTree, Error>) { lock.withLock { task = t } }
+        }
+        final class LiveBox: @unchecked Sendable { var live: LiveScan? }
+        let root = base.appendingPathComponent("cancel-half", isDirectory: true)
+        let big = root.appendingPathComponent("big", isDirectory: true)
+        try fm.createDirectory(at: big, withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("small", isDirectory: true), withIntermediateDirectories: true)
+        for n in 0..<6000 { try Data([1]).write(to: big.appendingPathComponent("f\(n).bin")) }
+        let box = CancelBox()
+        let captured = LiveBox()
+        let rootPath = root.path
+        let task = Task { try await Scanner.scan(root: rootPath, options: ScanOptions(workers: 2, twoPhase: false), progress: { _ in box.cancelOnce() }, live: { captured.live = $0 }) }
+        box.set(task)
+        var cancelled = false
+        do { _ = try await task.value } catch { if let scanError = error as? DiskCore.Scanner.ScanError, case .cancelled = scanError { cancelled = true } }
+        let names = captured.live?.finishedTopFolders().map { $0.name } ?? ["<no live scan>"]
+        verify("cancel mid-read reports the scan as cancelled", cancelled)
+        verify("cancel mid-read does not mark the half-read folder finished", !names.contains("big"))
+    } catch { fail("cancel mid-read", error) }
+
     return (tests, failures)
 }

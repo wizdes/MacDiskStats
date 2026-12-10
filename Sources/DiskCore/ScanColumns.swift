@@ -62,7 +62,9 @@ public enum ScanColumns {
         }
         let hasSmall = !smallIDs.isEmpty
         let gapCount = Double(bigs.count + (hasSmall ? 1 : 0))
-        let gapTotal = gapCount * gap
+        // When the gaps alone are wider than the width, they are dropped so no column starts past it.
+        let usedGap = gapCount * gap <= width ? gap : 0
+        let gapTotal = gapCount * usedGap
 
         // Columns fit when their share plus the gaps is within the width.
         let overflow = total > denominator || Double(total) / Double(denominator) * width + gapTotal > width
@@ -81,11 +83,11 @@ public enum ScanColumns {
         var columns: [ScanColumn] = []
         var x: Double = 0
         for (index, big) in bigs.enumerated() {
-            if index > 0 { x += gap }
+            if index > 0 { x += usedGap }
             columns.append(ScanColumn(ids: big.ids, bytes: big.bytes, x: x, width: bigWidths[index]))
             x += bigWidths[index]
         }
-        if !bigs.isEmpty { x += gap }
+        if !bigs.isEmpty { x += usedGap }
         let stripe = (x: x, width: stripeWidth)
         var small: ScanColumn?
         if hasSmall {

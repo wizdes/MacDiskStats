@@ -370,9 +370,10 @@ private final class State: @unchecked Sendable {
         while at >= 0 { liveBytes[Int(at)] += bytes; at = parent[Int(at)] }
         lock.unlock()
     }
-    func finished(_ id: Int32) {
+    // A folder read cut short by a cancel is not complete: it never counts as a finished top folder.
+    func finished(_ id: Int32, complete: Bool) {
         lock.lock(); active -= 1
-        if liveEnabled {
+        if liveEnabled && complete {
             completedDirectories += 1
             completionOrder[Int(id)] = completedDirectories
             var at = id
@@ -593,7 +594,7 @@ public enum Scanner {
             if stat("/System/Volumes/Data", &dataStat) == 0 { dataDevice = UInt64(dataStat.st_dev) }
         }
         let used = volumeUsedBytes(root: normalized)
-        guard used > 0 else { close(fd); throw ScanError.cannotOpen(normalized, EIO) }
+        // A volume that reports no used bytes (such as an autofs home) is not an error: the app treats it as unknown.
         let state = State(path: normalized, fd: fd, device: UInt64(st.st_dev), dataDevice: dataDevice, inode: st.st_ino, volumeUsed: used, options: options, progress: progress, liveEnabled: live != nil, focus: focus)
         await live?(LiveScan(state))
         return try await withTaskCancellationHandler {
@@ -605,7 +606,7 @@ public enum Scanner {
                         var buffer = [UInt8](repeating: 0, count: options.bufferSize)
                         while let job = state.next() {
                             scanDirectory(job, state, &buffer)
-                            state.finished(job.id)
+                            state.finished(job.id, complete: !state.isCancelled())
                         }
                         group.leave()
                     }

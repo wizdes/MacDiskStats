@@ -62,6 +62,9 @@ import DiskCore
         if stale {
             do {
                 try save(url)
+                // The grant now lives under its canonical key; the old key must not linger.
+                let refreshed = AccessPaths.canonical(url.path)
+                if refreshed != grant { grants.removeValue(forKey: grant); persist() }
             } catch {
                 NSLog("FolderAccess could not refresh stale grant %@: %@", grant, error.localizedDescription)
             }
