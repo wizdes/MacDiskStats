@@ -127,12 +127,16 @@ public enum Treemap {
             let sq = sum * sum
             return max(short * short * hi / sq, sq / (short * short * lo))
         }
-        func visit(_ node: Int32, _ r: Region, _ surface: Surface, _ level: Int) {
-            if Task<Never, Never>.isCancelled { return }
+        // Explicit stack instead of recursion: a deep folder chain must not overflow the thread stack.
+        // Children are pushed in reverse so they are visited in the same pre-order as the recursive walk.
+        var stack: [(node: Int32, region: Region, surface: Surface, level: Int)] = [(rootNode, Region(x: 0, y: 0, w: w, h: h), Surface(), 0)]
+        while let item = stack.popLast() {
+            if Task<Never, Never>.isCancelled { break }
+            let node = item.node, r = item.region, surface = item.surface, level = item.level
             let dir = tree.flags[Int(node)].contains(.isDir)
             let terminal = !dir || r.w <= 2 || r.h <= 2 || tree.childCount[Int(node)] == 0
             add(node, r, surface, terminal)
-            if terminal { return }
+            if terminal { continue }
             let begin = Int(tree.firstChild[Int(node)]), count = Int(tree.childCount[Int(node)])
             var positiveCount = 0
             var total: Int64 = 0
@@ -140,11 +144,12 @@ public enum Treemap {
                 let size = tree.countedSize[Int(tree.children[j])]
                 if size > 0 { positiveCount += 1; total += size }
             }
-            guard positiveCount > 0 else { return }
+            guard positiveCount > 0 else { continue }
             var remaining = r, used: Int64 = 0, start = 0
+            var kids: [(node: Int32, region: Region, surface: Surface, level: Int)] = []
             let nextHeight = params.ridgeHeight * pow(params.ridgeFactor, Float(level))
             while start < positiveCount && remaining.w > 0 && remaining.h > 0 {
-                if Task<Never, Never>.isCancelled { return }
+                if Task<Never, Never>.isCancelled { break }
                 let horizontal = remaining.w < remaining.h
                 let short = Double(min(remaining.w, remaining.h))
                 let scale = Double(remaining.w) * Double(remaining.h) / Double(max(1, total - Int64(used)))
@@ -172,15 +177,15 @@ public enum Treemap {
                     let edge = j == end - 1 ? span : Int((Double(rowUsed) / Double(rowSum) * Double(span)).rounded())
                     let length = max(0, edge - cursor)
                     let box = horizontal ? Region(x: remaining.x + cursor, y: remaining.y, w: length, h: thickness) : Region(x: remaining.x, y: remaining.y + cursor, w: thickness, h: length)
-                    if box.w > 0 && box.h > 0 { visit(child, box, ridge(surface, box, nextHeight), level + 1) }
+                    if box.w > 0 && box.h > 0 { kids.append((child, box, ridge(surface, box, nextHeight), level + 1)) }
                     cursor = edge
                 }
                 if horizontal { remaining.y += thickness; remaining.h -= thickness }
                 else { remaining.x += thickness; remaining.w -= thickness }
                 used += rowSum; start = end
             }
+            stack.append(contentsOf: kids.reversed())
         }
-        visit(rootNode, Region(x: 0, y: 0, w: w, h: h), Surface(), 0)
         if Task<Never, Never>.isCancelled {
             return TreemapLayout(width: 0, height: 0, nodeIDs: [], x: [], y: [], widths: [], heights: [],
                                  surfaceX2: [], surfaceX: [], surfaceY2: [], surfaceY: [], colorIndex: [],
