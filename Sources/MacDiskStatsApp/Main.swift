@@ -440,7 +440,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 do { try FolderAccess.shared.save(url) } catch { self.showError("Could not save access to \(url.path): \(error.localizedDescription)"); return }
                 self.startScan(url.path)
             }
-            else if self.tree == nil && !self.isScanning { self.status.stringValue = "No scan yet" }
+            else if self.tree == nil && !self.isScanning { self.status.stringValue = "No scan yet"; self.updateEmptyState() }
         }
     }
     private func requestAccess(for path: String) {
@@ -455,7 +455,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 do { try FolderAccess.shared.save(url) } catch { self.showError("Could not save access to \(url.path): \(error.localizedDescription)"); return }
                 self.startScan(url.path)
             }
-            else if self.tree == nil && !self.isScanning { self.status.stringValue = "No scan yet" }
+            else if self.tree == nil && !self.isScanning { self.status.stringValue = "No scan yet"; self.updateEmptyState() }
         }
     }
 
@@ -708,6 +708,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         #else
         if presentAlert { showError("Could not scan \(path): \(error.localizedDescription)") }
         #endif
+        updateEmptyState()
         makeSnapshotIfNeeded()
     }
     private static func isPermissionDenied(_ error: Error) -> Bool {
@@ -1856,6 +1857,19 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             let sheetList = startSheet?.contentView?.subviews.compactMap { $0 as? NSScrollView }.first
             let firstRow = startView?.subviews.compactMap { $0 as? NSButton }.first { $0.tag == 0 }
             check("bug: start sheet opens with row 0 visible", sheetList.map { list in firstRow != nil && firstRow!.frame.maxY <= list.contentView.bounds.maxY + 0.5 && firstRow!.frame.minY >= list.contentView.bounds.minY - 0.5 } == true)
+            if let expectedPath {
+                // Live scan of NFC and NFD names and invalid UTF-8 names: the type list must not trap on duplicate keys.
+                startScan(expectedPath + "/unicode")
+                let unicodeLimit = Date().addingTimeInterval(20)
+                while isScanning && Date() < unicodeLimit { try? await Task.sleep(for: .milliseconds(20)) }
+                check("bug: live scan of NFC and NFD names does not crash", !isScanning && tree.map { $0.countedSize[0] > 0 } == true)
+                // A scan of a folder that is missing fails; the empty state with its Scan a Disk button must show again.
+                startScan(expectedPath + "/missing-folder")
+                let missingLimit = Date().addingTimeInterval(20)
+                while isScanning && Date() < missingLimit { try? await Task.sleep(for: .milliseconds(20)) }
+                check("bug: failed scan shows Scan a Disk button", !isScanning && tree == nil && emptyStateView?.isHidden == false && emptyStateButton?.isHidden == false)
+                if let failureSheet = window.attachedSheet { window.endSheet(failureSheet) }
+            }
             let sheetAtClose = startSheet
             window.close()
             check("bug: closing window with sheet open closes window", sheetAtClose != nil && !window.isVisible)
