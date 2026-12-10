@@ -114,6 +114,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var topIDs: [Int32] = []
     private var isScanning = false
     private var checkingSharedFiles = false
+    private var sharedFilesChecked = false
     private var bannerDismissed = false
     private var pendingSelect: String?
     private var revealFiles: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
@@ -162,7 +163,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53, self?.startSheet != nil { self?.closeStartSheet(); return nil }
             if self?.startSheet != nil, event.keyCode == 125 || event.keyCode == 126 { self?.moveVolumeSelection(event.keyCode == 125 ? 1 : -1); return nil }
-            if event.keyCode == 53, self?.isScanning == true, self?.window.attachedSheet == nil { self?.cancelScan(); return nil }
+            // Esc stops a scan only when the main window is key: not from a sheet, Quick Look or the Top 100 window.
+            if event.keyCode == 53, let self, self.isScanning, self.window.isKeyWindow, self.window.attachedSheet == nil, self.topWindow?.isKeyWindow != true, !(QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isKeyWindow) { self.cancelScan(); return nil }
             if event.modifierFlags.contains(.command) && event.keyCode == 126 { self?.zoomOut(); return nil }
             if event.modifierFlags.contains(.command) && event.keyCode == 36 { self?.zoomIn(); return nil }
             if event.keyCode == 49, !event.modifierFlags.contains(.command), let self {
@@ -243,6 +245,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             if args[i] == "--measure-live" { measureLive = true; continue }
             if args[i] == "--e2e", i + 1 < args.count { e2eScript = args[i + 1]; continue }
             #endif
+            #if !STORE
             guard i + 1 < args.count else { continue }
             switch args[i] {
             case "--scan": rootPath = args[i + 1]
@@ -252,6 +255,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             case "--snapshot-at-seconds": snapshotAtSeconds = TimeInterval(args[i + 1])
             default: break
             }
+            #endif
         }
     }
 
@@ -271,7 +275,6 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         fileMenu.addItem(withTitle: "New Scan", action: #selector(showStart), keyEquivalent: "n").target = self
         fileMenu.addItem(withTitle: "Choose Folder…", action: #selector(chooseFolder), keyEquivalent: "o").target = self
         fileMenu.addItem(withTitle: "Rescan", action: #selector(rescan), keyEquivalent: "R").target = self
-        fileMenu.addItem(withTitle: "Rescan Folder", action: #selector(rescanFolder), keyEquivalent: "") .target = self
         fileMenu.addItem(withTitle: "Cancel Scan", action: #selector(cancelScan), keyEquivalent: ".").target = self
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Reveal in Finder", action: #selector(reveal), keyEquivalent: "r").target = self
@@ -303,7 +306,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     @objc private func showStart() {
         guard startSheet == nil, window.attachedSheet == nil else { return }
-        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey], options: [.skipHiddenVolumes]) ?? []
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey], options: [.skipHiddenVolumes]) ?? []
         let volumes = urls.sorted { a, b in a.path == "/" ? true : (b.path == "/" ? false : a.path < b.path) }
         // Saved App Store grants that are not volume roots, listed after the volumes (empty outside STORE).
         let volumePathSet = Set(volumes.map(\.path))
@@ -320,7 +323,12 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         sheet.contentView = host
         let title = label("Scan a disk", font: Tokens.startTitleFont, color: Tokens.text(dark))
         title.frame = NSRect(x: Tokens.sheetPadding, y: sheetSize.height - Tokens.sheetTitleTop, width: 400, height: 30); host.addSubview(title)
-        let note = label("\(AppInfo.name) reads names and sizes only. It never changes your files.", font: Tokens.statusFont, color: Tokens.muted(dark))
+        #if STORE
+        let noteText = "\(AppInfo.name) reads names and sizes only. It never changes your files. macOS will ask you to confirm the disk once."
+        #else
+        let noteText = "\(AppInfo.name) reads names and sizes only. It never changes your files."
+        #endif
+        let note = label(noteText, font: Tokens.statusFont, color: Tokens.muted(dark))
         note.frame = NSRect(x: Tokens.sheetPadding, y: sheetSize.height - Tokens.sheetNoteTop, width: 410, height: 19); host.addSubview(note)
         let listHeight = CGFloat(max(1, min(entries.count, Tokens.sheetVisibleRows))) * Tokens.sheetRowHeight
         let list = NSScrollView(frame: NSRect(x: Tokens.sheetPadding, y: 69, width: sheetSize.width - 2 * Tokens.sheetPadding, height: listHeight))
@@ -329,10 +337,10 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let document = NSView(frame: NSRect(x: 0, y: 0, width: list.bounds.width, height: max(listHeight, CGFloat(entries.count) * Tokens.sheetRowHeight)))
         for (index, url) in entries.enumerated() {
             let isGrant = index >= volumes.count
-            let values = isGrant ? nil : try? url.resourceValues(forKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
+            let values = isGrant ? nil : try? url.resourceValues(forKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
             let name = values?.volumeName ?? url.lastPathComponent
             let total = max(0, Int64(values?.volumeTotalCapacity ?? 0))
-            let used = max(0, total - Int64(values?.volumeAvailableCapacity ?? 0))
+            let used = max(0, total - (values?.volumeAvailableCapacityForImportantUsage ?? Int64(values?.volumeAvailableCapacity ?? 0)))
             let row = NSButton(title: "", target: self, action: #selector(selectVolume(_:)))
             row.identifier = NSUserInterfaceItemIdentifier(url.path); row.tag = index
             row.isBordered = false; row.frame = NSRect(x: 0, y: document.bounds.height - CGFloat(index + 1) * Tokens.sheetRowHeight, width: document.bounds.width, height: Tokens.sheetRowHeight)
@@ -413,6 +421,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         // Another sheet (such as an open folder picker) is already attached: a second one would queue behind it.
         if let attached = window.attachedSheet, attached !== startSheet { return }
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.prompt = "Scan"; panel.message = "Choose the disk or folder to scan."
         if let sheet = startSheet { window.endSheet(sheet); sheet.orderOut(nil); startSheet = nil; startView = nil }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
@@ -478,7 +487,6 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             header.leadingInset = name == "Name" ? Tokens.treeHeaderIndent : 0
             header.trailingInset = name == "%" ? Tokens.percentCellInset : (name == "Name" ? 0 : Tokens.cellInset)
             c.headerCell = header
-            if name == "Frees" { c.headerToolTip = "Space you would get back if you deleted this and emptied the Trash. Local snapshots can keep it longer." }
             outline.addTableColumn(c)
         }
         outline.outlineTableColumn = outline.tableColumns.first
@@ -545,7 +553,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         scanTask?.cancel(); renderWork?.cancel(); pendingRender = nil; renderVersion += 1; scanVersion += 1
         let version = scanVersion
         resetCalmScan()
-        tree = nil; liveScan = nil; liveFrame = nil; liveRows = [:]; liveTypes = []; expandedIDs = []; liveTickTask?.cancel(); checkingSharedFiles = false; rootPath = path; zoomNode = 0; selectedNode = nil; hoveredNode = nil; highlightedType = nil; bannerDismissed = false; fullStatusSummary = ""
+        tree = nil; liveScan = nil; liveFrame = nil; liveRows = [:]; liveTypes = []; expandedIDs = []; liveTickTask?.cancel(); checkingSharedFiles = false; sharedFilesChecked = false; rootPath = path; zoomNode = 0; selectedNode = nil; hoveredNode = nil; highlightedType = nil; bannerDismissed = false; fullStatusSummary = ""
         banner?.removeFromSuperview(); banner = nil
         (mapView?.superview as? PaneLayoutView)?.reservedBottomHeight = 0
         pathItemNodes.removeAll()
@@ -570,8 +578,8 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         #endif
         let rootURL = URL(fileURLWithPath: path)
         do {
-            let values = try rootURL.resourceValues(forKeys: [.volumeAvailableCapacityKey])
-            volumeFreeBytes = Int64(values.volumeAvailableCapacity ?? -1)
+            let values = try rootURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+            volumeFreeBytes = values.volumeAvailableCapacityForImportantUsage ?? Int64(values.volumeAvailableCapacity ?? -1)
         } catch {
             volumeFreeBytes = -1
             showError("Could not read free space for \(path): \(error.localizedDescription)")
@@ -579,7 +587,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         outline.reloadData(); types.reloadData(); mapView.layoutData = nil; mapView.selectedNode = nil; mapView.show([], width: 0, height: 0); mapView.clearPreview()
         progress.isIndeterminate = false; progress.doubleValue = 0; progress.isHidden = false; isScanning = true
         showScanControls(true)
-        window.title = "\(AppInfo.name) — \(URL(fileURLWithPath: path).lastPathComponent)"
+        window.title = "\(AppInfo.name) — \(displayTitle(for: path))"
         status.stringValue = "Step 1 of 2 · Reading folders"
         layoutStatusLine()
         scanTask = Task { [weak self] in
@@ -662,6 +670,9 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         makeSnapshotIfNeeded()
     }
     private static func isPermissionDenied(_ error: Error) -> Bool {
+        if let scanError = error as? DiskCore.Scanner.ScanError, case .cannotOpen(_, let code) = scanError {
+            return code == EPERM || code == EACCES
+        }
         let nsError = error as NSError
         if nsError.domain == NSPOSIXErrorDomain, nsError.code == Int(EPERM) || nsError.code == Int(EACCES) { return true }
         if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error { return isPermissionDenied(underlying) }
@@ -698,7 +709,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if measureLive { print(String(format: "measure live drop live handle %.1f ms", Date().timeIntervalSince(publishStarted) * 1000)) }
         #endif
         if !final { mapView.crossfadeToFinal() }
-        tree = result; checkingSharedFiles = !final; isScanning = !final
+        tree = result; checkingSharedFiles = !final; sharedFilesChecked = final; isScanning = !final
         if final { progress.stopAnimation(nil); progress.isHidden = true; showScanControls(false) }
         else { progress.isIndeterminate = false; progress.doubleValue = 0; progress.isHidden = false }
         columnTask?.cancel(); columnTask = nil; columnImages = [:]; columnTypeTotals = [:]
@@ -855,6 +866,10 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if let snapshotAtSeconds, Date().timeIntervalSince(liveStarted) >= snapshotAtSeconds { makeSnapshotIfNeeded() }
     }
     // MARK: Calm scan view (step 1)
+    private func displayTitle(for path: String) -> String {
+        if path == "/" || path == "/System/Volumes/Data" { return FileManager.default.displayName(atPath: path) }
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
     private var isWholeVolumeScan: Bool {
         if rootPath == "/" || rootPath == "/System/Volumes/Data" { return true }
         let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? []
@@ -986,7 +1001,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if let cancelledLive { DispatchQueue.global(qos: .utility).async { withExtendedLifetime(cancelledLive) {} } }
         selecting = true; outline.reloadData(); selecting = false; types.reloadData(); mapView.clearPreview()
         progress.stopAnimation(nil); progress.isHidden = true
-        status.stringValue = "Scan cancelled. Choose a folder to scan again."
+        status.stringValue = isWholeVolumeScan ? "Scan stopped." : "Scan cancelled. Choose a folder to scan again."
         if tree != nil { summary.stringValue = status.stringValue; fullStatusSummary = summary.stringValue; layoutStatusLine() }
         else { pathBar.isHidden = true; summary.isHidden = true; status.isHidden = false; pathItemNodes.removeAll(); layoutStatusLine() }
     }
@@ -1069,7 +1084,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         while ancestor > 0 && ancestor != zoomNode { ancestor = tree.parent[Int(ancestor)] }
         if ancestor != zoomNode {
             zoomNode = 0
-            window.title = "\(AppInfo.name) — \(tree.rootPath)"
+            window.title = "\(AppInfo.name) — \(displayTitle(for: tree.rootPath))"
             renderMap()
         }
         selectedNode = id; mapView.selectedNode = id; updateStatus()
@@ -1187,7 +1202,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         case "Size":
             cell.textField?.stringValue = tree.flags[n].contains(.unreadable) ? "unreadable" : format(tree.countedSize[n])
             cell.subviews.compactMap { $0 as? NSProgressIndicator }.forEach { $0.stopAnimation(nil); $0.isHidden = true }
-        case "Frees": cell.textField?.stringValue = tree.flags[n].contains(.unreadable) ? "–" : (checkingSharedFiles ? "–" : format(tree.privateSize[n]))
+        case "Frees": cell.textField?.stringValue = tree.flags[n].contains(.unreadable) ? "–" : (sharedFilesChecked ? format(tree.privateSize[n]) : "–")
         default:
             let root = max(1, tree.countedSize[0]); cell.textField?.stringValue = tree.flags[n].contains(.unreadable) ? "—" : String(format: "%.1f%%", Double(tree.countedSize[n]) / Double(root) * 100)
         }
@@ -1346,7 +1361,7 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             let gap = isVolumeRoot ? max(0, tree.volumeUsedBytes - tree.countedSize[0]) : 0
             let freeText = free < 0 ? "free unavailable" : "\(format(free)) free"
             if isVolumeRoot {
-                status.stringValue = "\(format(used)) used · \(freeText) · \(format(gap)) not counted · \(tree.unreadablePaths.count) entries unreadable" + suffix
+                status.stringValue = "\(format(used)) used · \(freeText) · \(format(gap)) not counted" + (tree.unreadablePaths.isEmpty ? "" : " · \(tree.unreadablePaths.count) entries unreadable") + suffix
             } else {
                 let unreadable = tree.unreadablePaths.count
                 status.stringValue = "\(format(tree.countedSize[0])) in this folder · \(freeText) on disk" + (unreadable > 0 ? " · \(unreadable) entries unreadable" : "") + suffix
@@ -1357,9 +1372,10 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let freeText = volumeFreeBytes < 0 ? "free unavailable" : "\(format(volumeFreeBytes)) free"
         let gap = max(0, tree.volumeUsedBytes - tree.countedSize[0])
         summary.stringValue = checkingSharedFiles ? "Step 2 of 2 · Checking shared files" : isVolumeRoot
-            ? "\(format(used)) used · \(freeText) · \(format(gap)) not counted · \(tree.unreadablePaths.count) unreadable" + suffix
+            ? "\(format(used)) used · \(freeText) · \(format(gap)) not counted" + (tree.unreadablePaths.isEmpty ? "" : " · \(tree.unreadablePaths.count) unreadable") + suffix
             : "\(format(used)) in this folder · \(freeText) on disk" + (tree.unreadablePaths.isEmpty ? "" : " · \(tree.unreadablePaths.count) unreadable") + suffix
         fullStatusSummary = summary.stringValue
+        summary.toolTip = isVolumeRoot && gap > 0 ? "Space macOS uses that the scan can't see: system data, other users' files, and folders macOS keeps private." : nil
         summary.isHidden = false; status.isHidden = true
         estimateNote.isHidden = tree.limitations.isEmpty && tree.unreadablePaths.isEmpty
         let limits = tree.limitations + (tree.unreadablePaths.isEmpty ? [] : ["Some entries could not be read. The map leaves out their contents."])
@@ -1484,12 +1500,19 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         panes?.reservedBottomHeight = Tokens.bannerHeight
         let row = NSView(frame: NSRect(x: 0, y: Tokens.statusHeight, width: host.bounds.width, height: Tokens.bannerHeight))
         row.autoresizingMask = [.width, .maxYMargin]; row.wantsLayer = true; row.layer?.backgroundColor = Tokens.secondary(dark).cgColor
-        let text = label("Some entries could not be read. The map leaves out their contents.", font: Tokens.statusFont, color: Tokens.text(dark))
+        #if STORE
+        let bannerText = "Some folders could not be read. Full Disk Access is optional; it lets the app read more."
+        let actionTitle = "Open Settings…"
+        #else
+        let bannerText = "Some entries could not be read. The map leaves out their contents."
+        let actionTitle = "Full Disk Access"
+        #endif
+        let text = label(bannerText, font: Tokens.statusFont, color: Tokens.text(dark))
         text.frame = NSRect(x: Tokens.bannerMargin, y: (Tokens.bannerHeight - Tokens.bannerTextHeight) / 2,
                             width: row.bounds.width - Tokens.bannerActionWidth - Tokens.bannerCloseWidth - 2 * Tokens.bannerMargin - 2 * Tokens.bannerGap,
                             height: Tokens.bannerTextHeight)
         text.autoresizingMask = [.width]; row.addSubview(text)
-        let settings = NSButton(title: "Full Disk Access", target: self, action: #selector(openFullDiskAccess))
+        let settings = NSButton(title: actionTitle, target: self, action: #selector(openFullDiskAccess))
         settings.bezelStyle = .rounded; settings.font = Tokens.statusFont
         settings.frame = NSRect(x: row.bounds.width - Tokens.bannerMargin - Tokens.bannerCloseWidth - Tokens.bannerGap - Tokens.bannerActionWidth,
                                 y: (Tokens.bannerHeight - Tokens.bannerControlHeight) / 2,
@@ -1536,21 +1559,14 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     @objc private func zoomTop() {
         if tree == nil { zoomNode = 0; if let liveFrame { showLiveMap(liveFrame) }; return }
-        guard let tree else { return }; zoomNode = 0; window.title = "\(AppInfo.name) — \(tree.rootPath)"; renderMap()
+        guard let tree else { return }; zoomNode = 0; window.title = "\(AppInfo.name) — \(displayTitle(for: tree.rootPath))"; renderMap()
     }
     @objc private func rescan() { if let rootPath { startScan(rootPath) } }
-    @objc private func rescanFolder() {
-        guard let tree, let selectedNode, tree.flags[Int(selectedNode)].contains(.isDir), let rootPath else { return }
-        pendingSelect = tree.path(of: selectedNode)
-        startScan(rootPath)
-    }
     private func contextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(withTitle: "Reveal in Finder", action: #selector(reveal), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Copy Path", action: #selector(copyPath), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quick Look", action: #selector(quickLook), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Rescan Folder", action: #selector(rescanFolder), keyEquivalent: "").target = self
         return menu
     }
     @objc private func reveal() {
@@ -1612,7 +1628,6 @@ final class MacDiskStatsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         case #selector(reveal), #selector(copyPath): return hasSelection
         case #selector(quickLook): return hasSelection && window.attachedSheet == nil
         case #selector(rescan): return rootPath != nil && !isScanning
-        case #selector(rescanFolder): return tree != nil && rootPath != nil && hasSelection
         case #selector(cancelScan): return isScanning
         case #selector(zoomIn), #selector(zoomOut), #selector(zoomTop): return canZoom
         case #selector(showLargest): return tree != nil

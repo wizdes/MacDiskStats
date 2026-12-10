@@ -565,5 +565,13 @@ private final class SnapshotCount: @unchecked Sendable {
     let tempChild = AccessPaths.canonical(tempDir + "/child")
     verify("access: canonical /tmp grant covers canonical /tmp child", AccessPaths.covers(granted: AccessPaths.canonical("/tmp"), path: AccessPaths.canonical(tempDir)) && AccessPaths.covers(granted: AccessPaths.canonical(tempDir), path: tempChild))
     try? FileManager.default.removeItem(atPath: tempDir)
+    let missingText = Scanner.ScanError.cannotOpen("/Users/a/Notes", ENOENT).localizedDescription
+    verify("scan error: missing folder names the folder and the reason", missingText == "Can't open “Notes”: \(String(cString: strerror(ENOENT))).")
+    let deniedText = Scanner.ScanError.cannotOpen("/Users/a/Private/Mail", EPERM).localizedDescription
+    verify("scan error: EPERM is a plain permission sentence", deniedText == "macOS didn't allow the app to read “Mail”.")
+    let accessText = Scanner.ScanError.cannotOpen("/Users/a/Mail", EACCES).localizedDescription
+    verify("scan error: EACCES is a plain permission sentence", accessText == "macOS didn't allow the app to read “Mail”.")
+    verify("scan error: cancelled says the scan was stopped", Scanner.ScanError.cancelled.localizedDescription == "The scan was stopped.")
+    verify("scan error: storage limit says the disk has too many files", Scanner.ScanError.storageLimit.localizedDescription == "This disk has more files than the app can hold in memory.")
     return (tests, failures)
 }
