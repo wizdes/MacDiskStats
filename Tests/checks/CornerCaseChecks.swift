@@ -210,6 +210,7 @@ import DiskCore
             let tree = try await Scanner.scan(root: mount, options: ScanOptions(workers: 2))
             verify("FAT files count their bytes (root is not 0)", tree.countedSize[0] >= 300_000)
             verify("FAT tiny file counts at least one block", tree.countedSize[0] >= 300_003)
+            verify("FAT files get Frees (private size counts their bytes)", tree.privateSize[0] >= 300_000)
         }
     } catch { fail("FAT file sizes", error) }
     // C4: a file that reports 0 allocated bytes but has data counts its logical size; reported allocation is kept.
@@ -217,6 +218,23 @@ import DiskCore
     verify("reported allocation is kept", Scanner.allocationFallback(allocated: 4096, logical: 3, cloneVolume: false) == 4096)
     verify("zero allocation with no data stays 0", Scanner.allocationFallback(allocated: 0, logical: 0, cloneVolume: false) == 0)
     verify("APFS zero allocation (dataless file) stays 0", Scanner.allocationFallback(allocated: 0, logical: 300_000, cloneVolume: true) == 0)
+
+    // A4: a live tick asks for the map types of finished folders without copying their children into the rows.
+    do {
+        let root = base.appendingPathComponent("live-types", isDirectory: true)
+        let sub = root.appendingPathComponent("sub", isDirectory: true)
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 8192).write(to: sub.appendingPathComponent("inner.bin"))
+        final class LiveTypesBox: @unchecked Sendable { var live: LiveScan? }
+        let box = LiveTypesBox()
+        _ = try await Scanner.scan(root: root.path, options: ScanOptions(workers: 1, twoPhase: false), live: { model in box.live = model })
+        if let model = box.live {
+            let top = model.finishedTopFolders().map(\.id)
+            let frame = model.snapshot(childrenOf: [0], mapTypesOf: top)
+            verify("type snapshot copies no children of finished folders", top.allSatisfy { frame.children[$0] == nil })
+            verify("type snapshot keeps map types of finished folders", top.contains { frame.mapTypes[$0] != nil })
+        } else { verify("live model exists for the type snapshot", false) }
+    } catch { fail("live type snapshot", error) }
 
     return (tests, failures)
 }

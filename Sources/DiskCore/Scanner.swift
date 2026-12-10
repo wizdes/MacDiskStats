@@ -100,7 +100,9 @@ public final class LiveScan: @unchecked Sendable {
             return bytes > 0 ? ExtensionTotal(name: String(decoding: state.extensionBytes[i], as: UTF8.self), bytes: bytes, files: state.liveExtensionFiles[i]) : nil
         }.sorted { $0.bytes > $1.bytes }
     }
-    public func snapshot(childrenOf ids: [Int32]) -> LiveSnapshot {
+    // mapTypesOf: folders whose map types are wanted; defaults to the children ids. Lets a caller ask for type sums
+    // of finished folders without copying their children.
+    public func snapshot(childrenOf ids: [Int32], mapTypesOf typeIDs: [Int32]? = nil) -> LiveSnapshot {
         state.lock.lock(); defer { state.lock.unlock() }
         var children: [Int32: [LiveNode]] = [:]
         for id in ids where id >= 0 && Int(id) < state.childIDs.count {
@@ -119,7 +121,7 @@ public final class LiveScan: @unchecked Sendable {
             state.mapCursor = end
         }
         var mapTypes: [Int32: [ExtensionTotal]] = [:]
-        for id in ids {
+        for id in typeIDs ?? ids {
             if let values = state.mapBytes[id] {
                 mapTypes[id] = values.map { key, bytes in
                     ExtensionTotal(name: String(decoding: state.extensionBytes[Int(key)], as: UTF8.self), bytes: bytes, files: 0)
