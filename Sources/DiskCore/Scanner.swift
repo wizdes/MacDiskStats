@@ -309,8 +309,13 @@ private final class State: @unchecked Sendable {
     // Caller holds the lock and has checked folderQueued > 0. Earliest top folder with queued jobs first.
     private func takeFolderJob() -> Job {
         while folderHeads[folderCursor] == folderQueues[folderCursor].count { folderCursor += 1 }
-        let job = folderQueues[folderCursor][folderHeads[folderCursor]]
-        folderHeads[folderCursor] += 1; folderQueued -= 1
+        let k = folderCursor
+        let job = folderQueues[k][folderHeads[k]]
+        folderHeads[k] += 1; folderQueued -= 1
+        // Consumed jobs hold path strings: free them. Clear when the queue is drained; otherwise drop the consumed prefix once it is half the array (amortized O(1)).
+        let head = folderHeads[k], count = folderQueues[k].count
+        if head == count { folderQueues[k].removeAll(keepingCapacity: true); folderHeads[k] = 0 }
+        else if head >= 64 && head * 2 >= count { folderQueues[k].removeFirst(head); folderHeads[k] = 0 }
         return job
     }
     // Caller holds the lock. Records a top folder whose whole subtree is done, in finish order.
