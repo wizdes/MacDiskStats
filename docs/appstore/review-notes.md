@@ -19,7 +19,7 @@ WHY THE ENTITLEMENTS
 No other entitlements and no temporary exceptions.
 
 FULL DISK ACCESS IS OPTIONAL
-Some folders that macOS protects (for example Mail or other apps' data) stay unreadable. The app lists them as unreadable and shows a small banner with a button that opens System Settings > Privacy & Security > Full Disk Access. The app works fully without it; the banner can be closed.
+Some folders that macOS protects (for example Mail or other apps' data) stay unreadable. The app lists them as unreadable and shows a small banner with a button that opens System Settings > Privacy & Security > Full Disk Access. The app works fully without it; the banner can be closed. Full Disk Access only widens what the app can read inside the disk or folder the user chose. During a whole-disk scan macOS may ask once whether FullDiskStats may access data from other apps or the Desktop, Documents or Downloads folders; answering Don't Allow only leaves those folders unread.
 
 PRIVACY
 No network connections, no account, no sign-in, no purchases, no ads, no analytics. Nothing leaves the Mac. Scan results are kept in memory only.
