@@ -39,6 +39,7 @@ if [[ "$mode" == store ]]; then
   dt_xcode="$(printf '%04d' $(( xcode_major * 100 + xcode_minor * 10 )))"
   sdk_version="$(xcrun --show-sdk-version)"
   sdk_build="$(xcrun --show-sdk-build-version)"
+  machine_build="$(sw_vers -buildVersion)"
   store_app="$out/FullDiskStats.app"
   mkdir -p "$store_app/Contents/MacOS" "$store_app/Contents/Resources"
   cat > "$store_app/Contents/Info.plist" <<PLIST
@@ -60,6 +61,9 @@ if [[ "$mode" == store ]]; then
 <key>DTSDKBuild</key><string>${sdk_build}</string>
 <key>DTXcode</key><string>${dt_xcode}</string>
 <key>DTXcodeBuild</key><string>${xcode_build}</string>
+<key>DTPlatformBuild</key><string>${sdk_build}</string>
+<key>DTCompiler</key><string>com.apple.compilers.llvm.clang.1_0</string>
+<key>BuildMachineOSBuild</key><string>${machine_build}</string>
 <key>CFBundleShortVersionString</key><string>1.2.0</string>
 <key>CFBundleVersion</key><string>${MDS_BUILD_NUMBER:-1}</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>

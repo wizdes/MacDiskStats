@@ -46,7 +46,7 @@ expect_value LSApplicationCategoryType public.app-category.utilities
 expect_value ITSAppUsesNonExemptEncryption false
 expect_value NSHumanReadableCopyright "Copyright © 2026 Yi Li"
 expect_value NSHighResolutionCapable true
-for key in DTSDKName DTPlatformVersion DTSDKBuild DTXcode DTXcodeBuild; do
+for key in DTSDKName DTPlatformVersion DTSDKBuild DTXcode DTXcodeBuild DTPlatformBuild DTCompiler BuildMachineOSBuild; do
   got="$("$buddy" -c "Print :$key" "$plist" 2>/dev/null || true)"
   if [[ -n "$got" ]]; then pass "Info.plist $key is set ($got)"; else fail "Info.plist $key is missing or empty"; fi
 done
