@@ -555,5 +555,15 @@ private final class SnapshotCount: @unchecked Sendable {
     verify("access: bestGrant nil when nothing covers", AccessPaths.bestGrant(for: "/Volumes/x", in: ["/Users", "/Users/a"]) == nil)
     verify("access: bestGrant nil for empty grants", AccessPaths.bestGrant(for: "/Users/a", in: []) == nil)
     verify("access: bestGrant returns grant as given", AccessPaths.bestGrant(for: "/Users/a/x", in: ["/Users/a/"]) == "/Users/a/")
+    verify("access: canonical maps /tmp to /private/tmp", AccessPaths.canonical("/tmp") == "/private/tmp")
+    let missingPath = "/Users/a/does-not-exist-\(UUID().uuidString)/"
+    verify("access: canonical of missing path is its standardized input", AccessPaths.canonical(missingPath) == String(missingPath.dropLast()))
+    let tempDir = "/tmp/access-canon-\(UUID().uuidString)"
+    let tempCreated = (try? FileManager.default.createDirectory(atPath: tempDir, withIntermediateDirectories: true)) != nil
+    let childCreated = (try? FileManager.default.createDirectory(atPath: tempDir + "/child", withIntermediateDirectories: true)) != nil
+    verify("access: canonical temp dir under /tmp is created", tempCreated && childCreated)
+    let tempChild = AccessPaths.canonical(tempDir + "/child")
+    verify("access: canonical /tmp grant covers canonical /tmp child", AccessPaths.covers(granted: AccessPaths.canonical("/tmp"), path: AccessPaths.canonical(tempDir)) && AccessPaths.covers(granted: AccessPaths.canonical(tempDir), path: tempChild))
+    try? FileManager.default.removeItem(atPath: tempDir)
     return (tests, failures)
 }

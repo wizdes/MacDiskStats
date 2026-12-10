@@ -26,15 +26,22 @@ import DiskCore
         UserDefaults.standard.set(grants, forKey: Self.defaultsKey)
     }
 
+    /// The stored key that covers `path`. Tries the canonical form first, then the raw path,
+    /// so grants saved under an older key form still match.
+    private func coveringGrant(_ path: String) -> String? {
+        let keys = Array(grants.keys)
+        return AccessPaths.bestGrant(for: AccessPaths.canonical(path), in: keys)
+            ?? AccessPaths.bestGrant(for: path, in: keys)
+    }
+
     func canRead(_ path: String) -> Bool {
-        AccessPaths.bestGrant(for: path, in: Array(grants.keys)) != nil
+        coveringGrant(path) != nil
     }
 
     var grantedPaths: [String] { grants.keys.sorted() }
 
     func begin(_ path: String) -> Bool {
-        guard let grant = AccessPaths.bestGrant(for: path, in: Array(grants.keys)),
-              let data = grants[grant] else { return false }
+        guard let grant = coveringGrant(path), let data = grants[grant] else { return false }
         let url: URL
         var stale = false
         do {
@@ -68,7 +75,7 @@ import DiskCore
     }
 
     func save(_ url: URL) throws {
-        let key = url.standardizedFileURL.path
+        let key = AccessPaths.canonical(url.path)
         let data = try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
                                         includingResourceValuesForKeys: nil, relativeTo: nil)
         grants[key] = data
