@@ -1,0 +1,19 @@
+# Bug audit findings (M4), status tracked for M5
+
+## Lens: App Review compliance (Fable, 2026-12-09)
+| # | Finding | Where | Fix task | Status |
+|---|---|---|---|---|
+| R1 | pkg has no --product requirements: arm64-only app fails ITMS-90869 | scripts/make-store-pkg.sh:24 | m5-store-packaging | open |
+| R2 | profile optional when signing with real identity (ITMS-90287); cp keeps quarantine xattr (ITMS-91109) | scripts/build.sh:68-76 | m5-store-packaging | open |
+| R3 | permission fallback never fires: matches NSPOSIXErrorDomain, scanner throws ScanError.cannotOpen; raw "error 0" alert | Main.swift:581-586, Scanner.swift:379 | m5-main-fixes | open |
+| R4 | Full Disk Access banner shows on every / scan, button unexplained | Main.swift:1251-1275 | m5-main-fixes | open |
+| R5 | no NS…UsageDescription purpose strings (Desktop/Documents/Downloads/removable/network) | scripts/build.sh Info.plist | m5-store-packaging | open |
+| R6 | Cancel leaves blank window with no control; reopen start sheet | Main.swift:350,365 | m5-main-fixes | open |
+| R7 | /private/tmp → /tmp path mismatch: grant key vs scan path, re-prompt loop | FolderAccess.swift:71, Main.swift:348,363 | m5-grant-path-keys | open |
+| R8a | grantedPaths unused (start-sheet rows) | Main.swift | m2-grant-rows | in progress |
+| R8b | privacy manifest: DDA9.1 and SystemBootTime may be unneeded | Resources/PrivacyInfo.xcprivacy | m5-store-packaging | open |
+| R8c | app menu has only Quit (add About, Hide, Hide Others, Show All) | Main.swift buildMenu | m5-main-fixes | open |
+| R8d | --scan/--select/--appearance parsed in store build | Main.swift:214-221 | m5-main-fixes | open |
+| R9 | test-all.sh never builds store mode or runs check-store-build.sh; checker misses arch, xattrs, exact entitlements | scripts/test-all.sh, check-store-build.sh | m5-store-packaging | open |
+
+Review-notes sentences from this lens are kept for M6.
